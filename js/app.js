@@ -971,9 +971,15 @@
     $('pickB').onclick = () => { S.pickMode = S.pickMode === 'B' ? null : 'B'; syncPickButtons(); if (S.pickMode) { toast('Ťukni do mapy na cíl'); showView('map'); } };
     $('pgo').onclick = doPlan;
     $('pclr').onclick = () => {
-      S.pt = { A: null, B: null }; savePt(); S.lastPlan = null;
+      // vrátí plánovač do výchozího stavu (rozjetá cesta se nemaže)
+      S.pt = { A: null, B: null }; savePt(); S.lastPlan = null; S.lastCmp = null;
       $('pA').value = ''; $('pB').value = ''; $('pkm').value = ''; $('plres').innerHTML = '';
+      S.vias = []; store.set('vias', S.vias); renderVias();
+      $('plunch').checked = false; $('plunchT').value = '12:00';
+      $('pmw').checked = true; $('pres').value = String(S.set.reserve);
+      $('pt').value = '08:00'; $('pd').value = todayStr();
       refreshRouteLayer(); updateCons();
+      toast('Plánovač vyčištěn');
     };
     $('plres').addEventListener('click', e => {
       const bt = e.target.closest('[data-trip]'); if (bt) { startTrip(bt.dataset.trip); return; }
