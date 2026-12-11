@@ -54,26 +54,33 @@
   <section class="view" id="v-route" aria-label="Plánovač trasy" hidden>
     <div class="card">
       <h2>Kam jedeš?</h2>
-      <div class="grid">
-        <label>Odkud
-          <span class="pin">
-            <input id="pA" list="towns" placeholder="Obec, např. Tábor" autocomplete="off">
-            <button id="pickA" aria-label="Vybrat start na mapě" title="Ťukni pak do mapy">📍</button>
-            <button id="gpsA" class="round" type="button" aria-label="Použít moji polohu" title="Použít moji polohu (GPS)">◎</button>
-          </span>
-        </label>
-        <label>Kam
-          <span class="pin">
-            <input id="pB" list="towns" placeholder="Obec, např. Ostrava" autocomplete="off">
-            <button id="pickB" aria-label="Vybrat cíl na mapě" title="Ťukni pak do mapy">🏁</button>
-          </span>
-        </label>
-      <div class="viabox" style="grid-column: 1 / -1">
-        <h3>Zastávky po cestě (nepovinné)</h3>
-        <p class="mut small">Trasa projede těmito místy v pořadí. Nabíjecí stanice si plánovač vybere sám.</p>
+      <div class="route" id="routeBox">
+        <div class="stop start">
+          <span class="dot" aria-hidden="true"></span>
+          <div class="stopin">
+            <span class="cap">Odkud</span>
+            <span class="pin">
+              <input id="pA" list="towns" placeholder="Obec, např. Tábor" autocomplete="off">
+              <button id="pickA" aria-label="Vybrat start na mapě" title="Ťukni pak do mapy">📍</button>
+              <button id="gpsA" class="round" type="button" aria-label="Použít moji polohu" title="Použít moji polohu (GPS)">◎</button>
+            </span>
+          </div>
+        </div>
         <div id="vias"></div>
-        <div class="acts"><button class="btn o" id="addVia" type="button">+ Přidat zastávku</button></div>
+        <button class="btn o addstop" id="addVia" type="button">+ Přidat zastávku</button>
+        <div class="stop end">
+          <span class="dot" aria-hidden="true"></span>
+          <div class="stopin">
+            <span class="cap">Kam</span>
+            <span class="pin">
+              <input id="pB" list="towns" placeholder="Obec, např. Ostrava" autocomplete="off">
+              <button id="pickB" aria-label="Vybrat cíl na mapě" title="Ťukni pak do mapy">🏁</button>
+            </span>
+          </div>
+        </div>
+        <p class="mut small routehint">Zastávky přetáhni za ⠿ a změníš pořadí.</p>
       </div>
+      <div class="grid">
         <label>Baterie na startu <b id="socv"></b>
           <input id="soc" type="range" min="5" max="100" step="1" value="80">
         </label>
@@ -168,6 +175,12 @@
       </form>
       <div class="list" id="mylist"></div>
       <div class="acts"><button class="btn o" id="gpxMine">Exportovat moje stanice (GPX)</button></div>
+      <div class="fb">
+        <h3>Zpětná vazba o stanicích</h3>
+        <p class="mut small">Pošli mi ověřené stanice (Nabilo / Nenabilo) jako soubor. Neobsahuje tvou polohu ani e-mail.</p>
+        <label>Poznámka (nepovinné) <textarea id="fbNote" rows="3" placeholder="např. na Znojemské nabíjel, 150 kW, OK"></textarea></label>
+        <div class="acts"><button class="btn m" id="fbExport" type="button">Exportovat zpětnou vazbu (JSON)</button></div>
+      </div>
     </div>
 
     <div class="card">

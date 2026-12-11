@@ -53,6 +53,23 @@
   // Zobrazované jméno stanice: tvoje pojmenování, jinak název z registru
   function nm(s) { return (S.aliases && S.aliases[s.key]) || s.name; }
   function saveMarks() { store.set('marks', S.marks); }
+  // zapamatování voleb plánovače (jíst, dálnice, km, čas jídla)
+  function saveOpts() { store.set('opts', { pmw: $('pmw').checked, plunch: $('plunch').checked, plunchT: $('plunchT').value, pkm: $('pkm').value }); }
+  function restoreOpts() {
+    const o = store.get('opts', null); if (!o) return;
+    $('pmw').checked = !!o.pmw; $('plunch').checked = !!o.plunch;
+    if (o.plunchT) $('plunchT').value = o.plunchT;
+    $('pkm').value = o.pkm || '';
+  }
+  // zpětná vazba: ověřené stanice jako JSON (bez polohy a bez e-mailu)
+  function exportFeedback() {
+    const overeni = Object.values(S.marks).map(m => ({
+      stanice: m.name, mesto: m.city || '', adresa: m.addr || '', provozovatel: m.op || '', sit: m.net || '',
+      vysledek: m.ok === '1' ? 'nabilo' : 'nenabilo', datum: m.date || '', vykon_dc_kw: m.dc || 0 }));
+    if (!overeni.length) { toast('Zatím nemáš žádnou ověřenou stanici'); return; }
+    const data = { typ: 'zpetna-vazba-nabijeni', vytvoreno: new Date().toISOString(), poznamka: ($('fbNote').value || '').trim(), overeni };
+    download(`c10-zpetna-vazba-${todayStr()}.json`, JSON.stringify(data, null, 2), 'application/json');
+  }
   function saveApps() { store.set('apps', S.apps); store.set('silver', S.silver); }
   function savePt() { store.set('pt', S.pt); }
 
@@ -463,7 +480,8 @@
   function renderVias() {
     const box = $('vias');
     box.innerHTML = S.vias.map((v, i) => `
-      <div class="via-row">
+      <div class="via-row stop mid">
+        <span class="dot mid" aria-hidden="true"></span>
         <span class="grip" data-grip="${i}" aria-label="Přetáhni pro změnu pořadí" title="Přetáhni">⠿</span>
         <input list="towns" data-vi="${i}" value="${esc(v)}" placeholder="Obec, např. Havlíčkův Brod" autocomplete="off">
         <button class="del" type="button" data-vdel="${i}" aria-label="Odebrat zastávku">✕</button></div>`).join('');
@@ -848,6 +866,7 @@
       </div>
       <a class="dbtn go" href="${nav}" target="_blank" rel="noopener">🧭 Navigovat na stanici</a>
       <button class="dbtn go" id="dSend">📋 Zkopírovat cíl pro Leapmotor</button>
+      <button class="dbtn" id="dRecalc">🔄 Přepočítat z aktuální polohy</button>
       <button class="dbtn ok" id="dDone">✅ Nabito, jedu dál</button>` : `
       <div class="dcard">
         <div class="dlabel">Poslední úsek</div>
@@ -856,6 +875,7 @@
         <div class="dsub">${esc(gps)}</div>
       </div>
       <a class="dbtn go" href="${nav}" target="_blank" rel="noopener">🧭 Navigovat do cíle</a>
+      <button class="dbtn" id="dRecalc">🔄 Přepočítat z aktuální polohy</button>
       <button class="dbtn ok" id="dDone">🏁 Jsem v cíli</button>`;
     const route = t.stops.length ? t.stops.map((s, i) => `${i + 1}. ${esc(s.name)}${i < t.idx ? ' ✓' : ''}`).join('<br>') : 'bez nabíjení';
     $('dBody').innerHTML = body + `<p class="dsub" style="margin-top:16px">${route}</p>`;
@@ -1023,6 +1043,7 @@
       $('pmw').checked = true; $('pres').value = String(S.set.reserve);
       $('pt').value = '08:00'; $('pd').value = todayStr();
       refreshRouteLayer(); updateCons();
+      saveOpts();
       toast('Plánovač vyčištěn');
     };
     $('plres').addEventListener('click', e => {
@@ -1034,6 +1055,7 @@
     $('tripBanner').addEventListener('click', e => { if (e.target.id === 'resumeTrip') openDrive(); });
     $('dBody').addEventListener('click', e => {
       if (e.target.closest('#dDone')) driveDone();
+      if (e.target.closest('#dRecalc')) { closeDrive(); showView('route'); $('pnow').click(); }
       if (e.target.closest('#dSend') && S.trip) {
         const n = S.trip.stops[S.trip.idx] || S.trip.B;
         copyForCar({ name: n.name || n.label || n.n, addr: n.addr, city: n.city, x: n.x, y: n.y });
@@ -1109,6 +1131,8 @@
       rebuild(); renderMore(); renderList(); toast('Uloženo');
     });
     $('gpxMine').onclick = exportMarksGpx;
+    $('fbExport').onclick = exportFeedback;
+    ['pmw', 'plunch', 'plunchT', 'pkm'].forEach(id => $(id).addEventListener('change', saveOpts));
     $('mylist').addEventListener('click', e => {
       const bm = e.target.closest('[data-del-mark]');
       if (bm) { delete S.marks[bm.dataset.delMark]; saveMarks(); rebuild(); renderAll(); renderMore(); return; }
@@ -1178,6 +1202,7 @@
     initMap();
     wire();
     fillTowns();
+    restoreOpts(); $('plunch').dispatchEvent(new Event('change'));
     try { await loadBase(); } catch (e) {
       S.rows = []; S.dataAt = '';
       toast('Data stanic se nenačetla. Zkontroluj připojení nebo nahraj XLSX v Více.');
