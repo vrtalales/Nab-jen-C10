@@ -529,6 +529,7 @@
       S.lastCmp = { cmp, A, B, depart, warn };
       setShowKind(S.showKind || 'cheap');
       out.innerHTML = renderCompare();
+      if ($('plunch').checked) fillLunch(S.lastCmp);
     } catch (e) {
       out.innerHTML = `<p class="no">Něco se nepovedlo: ${esc(e.message || e)}</p>`;
     }
@@ -576,8 +577,9 @@
     </div>`;
   }
 
-  // Tipy na oběd: stanice u trasy v čase kolem 12:00 (přibližně – čas nabíjení na trase se nezapočítává)
-  function lunchTips(L) {
+  // Tipy na oběd: u trasy v čase kolem 12:00 hledám DC stanice od 50 kW a zjistím, jestli jsou u restaurace
+  const FOOD_RADIUS_M = 300;
+  function lunchPoint(L) {
     const plan = L.cmp.cheap;
     const lunch = new Date(L.depart); lunch.setHours(12, 0, 0, 0);
     if (lunch < L.depart) lunch.setDate(lunch.getDate() + 1);
@@ -586,26 +588,62 @@
     // čas na úseku = jízda + nabíjení na zastávkách, které jsou před ním
     const timeAt = g => g.t0 + plan.stops.filter(t => t.d <= g.c0).reduce((acc, t) => acc + t.min / 60, 0);
     const totalH = plan.tcum + plan.totalMin / 60;
-    if (!segs.length || hoursIn > totalH) return '<p class="mut small">Oběd v tuhle dobu nevychází na trase.</p>';
+    if (!segs.length || hoursIn > totalH) return { msg: 'Oběd v tuhle dobu nevychází na trase.' };
     const seg = segs.find(g => timeAt(g) + g.h >= hoursIn) || segs[segs.length - 1];
-    const at = seg.a;
+    return { lunch, at: seg.a };
+  }
+
+  // Restaurace, kavárny a rychlé občerstvení v okolí; výsledek se ukládá do prohlížeče
+  async function foodNear(at) {
+    const key = at.y.toFixed(2) + ',' + at.x.toFixed(2);
+    const cache = store.get('food', {});
+    if (cache[key]) return cache[key];
+    const q = `[out:json][timeout:25];(node["amenity"~"^(restaurant|cafe|fast_food)$"](around:8000,${at.y},${at.x}););out body 500;`;
+    const r = await fetch('https://overpass-api.de/api/interpreter', {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(q) });
+    if (!r.ok) throw new Error('overpass ' + r.status);
+    const j = await r.json();
+    const list = (j.elements || []).map(e => ({ x: e.lon, y: e.lat }));
+    cache[key] = list;
+    store.set('food', cache);
+    return list;
+  }
+
+  // Doplní seznam tipů do bloku #lunchBox (načítá se, protože restaurace jdou z internetu)
+  async function fillLunch(L) {
+    const box = $('lunchBox');
+    if (!box) return;
+    const pt = lunchPoint(L);
+    if (pt.msg) { box.innerHTML = `<p class="mut small">${esc(pt.msg)}</p>`; return; }
     const cands = S.stations
-      .filter(s => s.x != null && ((s.dc > 0 && ['ok', 'lik', 'my'].includes(s.v)) || (s.ac > 0 && !s.dc)))
-      .map(s => ({ s, d: CORE.km(at, s) }))
-      .filter(o => o.d <= 15)
+      .filter(s => s.x != null && s.dc >= 50 && s.v !== 'bad' && s.v !== 'myno')
+      .map(s => ({ s, d: CORE.km(pt.at, s) }))
+      .filter(o => o.d <= 30)
       .sort((x, y) => x.d - y.d)
-      .slice(0, 3);
-    const hm2 = d => d.toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
-    if (!cands.length) return '<p class="warn">Na trase kolem oběda nemám kompatibilní stanici do 15 km. Zkus jiný čas odjezdu.</p>';
-    const items = cands.map(o => {
+      .slice(0, 12);
+    if (!cands.length) { box.innerHTML = '<p class="warn">Na trase kolem oběda nemám DC stanici od 50 kW do 30 km. Zkus jiný čas odjezdu.</p>'; return; }
+    let food = null, note = '';
+    try { food = await foodNear(pt.at); } catch (e) { note = 'Restaurace se nepodařilo načíst (OpenStreetMap). Zkontroluj je na mapě.'; }
+    const rows = cands.map(o => {
+      let dm = Infinity;
+      if (food) for (const f of food) dm = Math.min(dm, CORE.km(o.s, f) * 1000);
       const bp = CORE.bestPrice(o.s, ctxFor(o.s));
-      const price = bp ? `${fmt(bp[1], 1)} Kč/kWh · ${esc(bp[0])}` : 'cena neznámá';
-      return `<li><b>${esc(nm(o.s))}</b> <span class="mut">${esc(o.s.city || '')} · ${o.s.dc ? o.s.dc + ' kW DC' : o.s.ac + ' kW AC'} · ${Math.round(o.d)} km od trasy</span><br>
-        <span class="small">${price}</span></li>`;
+      return { ...o, dm, bp };
+    });
+    // u jídla nahoře, pak podle vzdálenosti od trasy
+    rows.sort((x, y) => ((x.dm <= FOOD_RADIUS_M ? 0 : 1) - (y.dm <= FOOD_RADIUS_M ? 0 : 1)) || x.d - y.d);
+    const hm2 = d => d.toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
+    const items = rows.slice(0, 3).map(o => {
+      const price = o.bp ? `${fmt(o.bp[1], 1)} Kč/kWh · ${esc(o.bp[0])}` : 'cena neznámá';
+      const food = o.dm <= FOOD_RADIUS_M ? `<b>🍽 restaurace ${Math.round(o.dm)} m</b>`
+        : (o.dm < Infinity ? `bez restaurace do ${FOOD_RADIUS_M} m` : 'restaurace neznámé');
+      return `<li><b>${esc(nm(o.s))}</b> <span class="mut">${esc(o.s.city || '')} · ${o.s.dc} kW DC · ${Math.round(o.d)} km od trasy</span><br>
+        <span class="small">${food} · ${price}${o.s.v === 'no' ? ' · <span class="warn">spíš ne, ověř štítek</span>' : ''}</span></li>`;
     }).join('');
-    return `<div class="cmp"><b>Oběd kolem ${hm2(lunch)}:</b> nabíjej, zatímco jíš nebo máš schůzku. Vyber si:
+    box.innerHTML = `<div class="cmp"><b>Oběd kolem ${hm2(pt.lunch)}:</b> nabíjej, zatímco jíš nebo máš schůzku. Vyber si:
       <ul class="lunchlist">${items}</ul>
-      <p class="mut small">AC stojany potřebují vlastní kabel Typ 2. Aplikace nezná restaurace ani otevírací dobu okolí, před odjezdem to zkontroluj na mapě.</p></div>`;
+      ${note ? `<p class="warn small">${esc(note)}</p>` : ''}
+      <p class="mut small">Pomalé nabíjení = DC od 50 kW. Restaurace se berou z OpenStreetMap; otevírací dobu zkontroluj na mapě.</p></div>`;
   }
 
   function renderCompare() {
@@ -619,7 +657,7 @@
       <p class="mut" style="margin:4px 2px">Z <b>${esc(L.A.label || L.A.n)}</b> do <b>${esc(L.B.label || L.B.n)}</b> · odjezd ${hm(L.depart)} · start ${Math.round(+$('soc').value)} %</p>
       <div class="cmp"><b>Nejrychleji:</b> ${timeTxt}, ${costTxt}. ${advice}</div>
       <div class="pair">${planCard(c.cheap, 'cheap', L)}${planCard(c.mid, 'mid', L)}${planCard(c.fast, 'fast', L)}</div>
-      ${$('plunch') && $('plunch').checked ? lunchTips(L) : ''}
+      ${$('plunch') && $('plunch').checked ? '<div id="lunchBox"><p class="mut small">Hledám restaurace u nabíječek…</p></div>' : ''}
       <p class="mut small">Čas = jízda + nabíjení + objížďky. Ceny a časy jsou odhad.</p>`;
   }
 
@@ -907,7 +945,7 @@
     renderSocMem();
     $('saveSoc').onclick = saveSocMem;
     $('cSave').onclick = saveCalib;
-    $('plunch').onchange = () => { if (S.lastCmp) $('plres').innerHTML = renderCompare(); };
+    $('plunch').onchange = () => { if (S.lastCmp) { $('plres').innerHTML = renderCompare(); if ($('plunch').checked) fillLunch(S.lastCmp); } };
     attachSuggest('pA');
     attachSuggest('pB');
     $('cClear').onclick = clearCalib;
