@@ -1,6 +1,6 @@
 // Service worker: aplikace funguje i bez signálu (uloží se ji celou, včetně dat stanic).
 // Při každé změně souborů zvyš číslo verze, jinak se telefonu nemusí načíst nová verze.
-const VERSION = 'c10-v33';
+const VERSION = 'c10-v34';
 const SHELL = [
   './', './index.html', './manifest.webmanifest',
   './css/style.css', './js/config.js', './js/core.js', './js/app.js',
@@ -53,10 +53,11 @@ self.addEventListener('fetch', e => {
 
   // Vlastní soubory: nejdřív z telefonu (rychlé a offline)
   if (url.origin === self.location.origin) {
-    e.respondWith(caches.match(e.request).then(hit => hit || fetch(e.request).then(r => {
-      if (r.ok && url.pathname.includes('/data/')) caches.open(VERSION).then(c => c.put(e.request, r.clone()));
+    // Nejdřív síť (aby se změny projevily hned), offline záloha z telefonu
+    e.respondWith(fetch(e.request).then(r => {
+      if (r.ok) caches.open(VERSION).then(c => c.put(e.request, r.clone()));
       return r;
-    }).catch(() => caches.match('./index.html'))));
+    }).catch(() => caches.match(e.request).then(hit => hit || caches.match('./index.html'))));
   }
   // Směrování a geokódování jdou vždy na síť (vyžadují připojení)
 });
