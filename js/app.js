@@ -448,8 +448,86 @@
   const CALIB_DAYS = 3;
   function activeBase() {
     const c = S.calib;
-    if (!c || !(c.base > 0)) return 0;
-    return (Date.now() - c.at) < CALIB_DAYS * 864e5 ? c.base : 0;
+    if (c && c.base > 0 && (Date.now() - c.at) < CALIB_DAYS * 864e5) return c.base;
+    const l = learnedBase(S.weather ? S.weather.temp : null);
+    return l ? l.base : 0;
+  }
+
+  // ---------- historie jízd a učení spotřeby ----------
+  // průměr z uložených jízd (vážený délkou); při známé teplotě bere jízdy ve stejné teplotní skupině (pod / nad 10 °C)
+  function learnedBase(temp) {
+    const all = store.get('history', []).filter(r => r.base > 0 && r.km >= 20);
+    if (!all.length) return null;
+    let recs = all;
+    if (temp != null) {
+      const same = all.filter(r => r.temp != null && ((r.temp < 10) === (temp < 10)));
+      if (same.length) recs = same;
+    }
+    const km = recs.reduce((s, r) => s + r.km, 0);
+    const base = recs.reduce((s, r) => s + r.base * r.km, 0) / km;
+    return { base: +base.toFixed(2), n: recs.length };
+  }
+
+  async function fetchWeather(p) {
+    try {
+      const d = $('pd').value || todayStr();
+      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 4000);
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${p.y}&longitude=${p.x}&hourly=temperature_2m&start_date=${d}&end_date=${d}&timezone=auto`;
+      const r = await fetch(url, { signal: ctl.signal }); clearTimeout(t);
+      if (!r.ok) return null;
+      const j = await r.json();
+      const hour = +(($('pt').value || '12:00').split(':')[0]);
+      const v = j.hourly && j.hourly.temperature_2m ? j.hourly.temperature_2m[hour] : null;
+      return v == null ? null : { temp: Math.round(v) };
+    } catch (e) { return null; }
+  }
+
+  function weatherLine() {
+    return S.weather ? `<p class="mut small">Počasí na startu: ${S.weather.temp} °C (Open-Meteo)</p>` : '';
+  }
+
+  // záznam jízdy na konci: procenta na konci a km (ušetří ruční počítání)
+  function finishTripRecord(t) {
+    const cap = CFG.car.batteryKwh;
+    const endStr = prompt('Kolik % baterie máš na konci cesty?', '20');
+    if (endStr === null) return;
+    const endSoc = Math.max(0, Math.min(100, Math.round(+endStr)));
+    const kmStr = prompt('Kolik km jsi ujel celkem?', String(Math.round(t.km || 0)));
+    if (kmStr === null) return;
+    const km = +kmStr; if (!(km >= 1)) return;
+    const mwStr = prompt('Z toho po dálnici (km, nebo 0)', '0');
+    const kmMw = Math.min(km, Math.max(0, +mwStr || 0));
+    const charged = t.stops.reduce((s, x) => s + (x.kwh || 0), 0);
+    const startSoc = t.startSoc != null ? t.startSoc : 80;
+    const used = (startSoc / 100) * cap + charged - (endSoc / 100) * cap;
+    if (!(used > 0)) { toast('Spotřeba vyšla nereálně (chybí kWh nebo %). Jízda se neuložila do historie.'); return; }
+    const place = p => (p && (p.label || p.n)) || '';
+    const rec = {
+      date: new Date(t.depart).toLocaleDateString('cs-CZ'), from: place(t.A), to: place(t.B), kind: t.kind,
+      km, kmMw, startSoc, endSoc, charged: +charged.toFixed(1), kwh: +used.toFixed(1),
+      per100: +(used * 100 / km).toFixed(1), base: +CORE.calibrateBase(used, km - kmMw, kmMw).toFixed(2),
+      temp: t.temp != null ? t.temp : null, stops: t.stops.length,
+    };
+    store.set('history', [rec, ...store.get('history', [])].slice(0, 200));
+  }
+
+  function renderHistory() {
+    const box = $('histBox'); if (!box) return;
+    const recs = store.get('history', []);
+    const l = learnedBase(null);
+    const summary = l
+      ? `<p class="small">Podle ${recs.length} jízd jsem spočítal průměr <b>${fmt(l.base, 1)} kWh/100 km</b> (zahrnuje dálnici). Používám ho místo výchozího odhadu, dokud nezadáš novou kalibraci.</p>`
+      : '<p class="mut small">Zatím žádná jízda. Po konci cesty (tlačítko „Jsem v cíli“) se zeptám na baterii a km a jízda se sem uloží.</p>';
+    const rows = recs.map((r, i) => `
+      <div class="hrow">
+        <div><b>${esc(r.date)}</b> · ${esc(r.from)} → ${esc(r.to)}</div>
+        <div class="small mut">${fmt(r.km, 0)} km${r.kmMw ? ` (z toho ${fmt(r.kmMw, 0)} dálnice)` : ''} · ${fmt(r.per100, 1)} kWh/100 km · baterie ${r.startSoc} → ${r.endSoc} %${r.charged ? ` · dobito ${fmt(r.charged, 1)} kWh` : ''}${r.temp != null ? ` · ${r.temp} °C` : ''}</div>
+        <button class="dsmall" data-hdel="${i}" type="button">Smazat</button>
+      </div>`).join('');
+    box.innerHTML = `<h3>Historie jízd</h3>${summary}${rows}`;
+    box.querySelectorAll('[data-hdel]').forEach(btn => btn.onclick = () => {
+      const all = store.get('history', []); all.splice(+btn.dataset.hdel, 1); store.set('history', all); renderHistory();
+    });
   }
 
   function renderCalib() {
@@ -589,6 +667,7 @@
       }
       if (!A || !B) { out.innerHTML = '<p class="warn">Zadej start i cíl. Start můžeš nechat prázdný – použije se tvoje poloha (povol ji v prohlížeči).</p>'; return; }
       S.pt.A = A; S.pt.B = B; savePt();
+      S.weather = await fetchWeather(A);
 
       let route = null, warn = '';
       const pts = [A, ...vias, B];
@@ -608,7 +687,7 @@
       });
       S.lastCmp = { cmp, A, B, depart, warn };
       setShowKind(S.showKind || 'cheap');
-      out.innerHTML = renderCompare();
+      out.innerHTML = weatherLine() + renderCompare();
       if ($('plunch').checked) fillLunch(S.lastCmp);
     } catch (e) {
       out.innerHTML = `<p class="no">Něco se nepovedlo: ${esc(e.message || e)}</p>`;
@@ -827,6 +906,7 @@
     const p = L.cmp[kind];
     const trip = {
       kind, A: L.A, B: L.B, depart: L.depart.toISOString(), finish: p.finish, km: p.km,
+      startSoc: +$('soc').value, temp: S.weather ? S.weather.temp : null,
       stops: p.stops.map(t => ({ id: t.s.id, name: nm(t.s), addr: t.s.addr, city: t.s.city, x: t.s.x, y: t.s.y, dc: t.s.dc,
         d: t.d, arr: t.arr, tgt: t.tgt, kwh: t.kwh, min: t.min, price: t.price, app: t.app })),
       idx: 0,
@@ -905,7 +985,7 @@
   function driveDone() {
     const t = S.trip; if (!t) return;
     if (t.idx < t.stops.length) { t.idx++; store.set('trip', t); renderDrive(); }
-    else { store.del('trip'); S.trip = null; closeDrive(); toast('Dojeto. Dobrou cestu!'); }
+    else { finishTripRecord(t); store.del('trip'); S.trip = null; closeDrive(); renderHistory(); toast('Dojeto. Dobrou cestu!'); }
   }
 
   // ---------- Více ----------
@@ -976,7 +1056,7 @@
     document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.view === v));
     if (v === 'map' && S.map) setTimeout(() => { S.map.invalidateSize(); if (S.pendingFit) fitRoute(); }, 60);
     if (v === 'list') renderList();
-    if (v === 'more') renderMore();
+    if (v === 'more') { renderMore(); renderHistory(); }
     if (v === 'route') renderBanner();
     window.scrollTo({ top: 0 });
   }
