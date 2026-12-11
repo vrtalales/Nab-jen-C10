@@ -136,3 +136,9 @@ td.n, th.n { text-align: right; white-space: nowrap; }
 .dcancel { margin-top: 24px; width: 100%; border-color: #c0262d; color: #c0262d; }
 
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* zastávky po cestě */
+.viabox { margin-top: 10px; }
+.via-row { display: flex; gap: 6px; margin-top: 6px; }
+.via-row input { flex: 1; }
+.via-row .del { min-width: 44px; min-height: 44px; }

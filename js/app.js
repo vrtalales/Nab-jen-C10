@@ -41,6 +41,7 @@
       minArr: store.get('minArr', CFG.defaults.minArrival),
     },
     soc: store.get('soc', CFG.defaults.soc),
+    vias: store.get('vias', []),
     compat: 'yes', power: 'all', shown: 40,
     sel: null, pickMode: null, map: null, cluster: null, routeLayer: null, meLayer: null,
     lastPlan: null, routeCache: {}, gps: null,
@@ -325,8 +326,8 @@
     return p;
   }
 
-  async function fetchRoute(A, B) {
-    const key = `${A.x.toFixed(5)},${A.y.toFixed(5)};${B.x.toFixed(5)},${B.y.toFixed(5)}`;
+  async function fetchRoute(pts) {
+    const key = pts.map(p => `${p.x.toFixed(5)},${p.y.toFixed(5)}`).join(';');
     if (S.routeCache[key]) return S.routeCache[key];
     // zkusí každý server z configu; při chybě pokračuje na další
     let j = null, lastErr = null;
@@ -372,6 +373,45 @@
     return segs;
   }
 
+  // ---------- zastávky po cestě ----------
+  function renderVias() {
+    const box = $('vias');
+    box.innerHTML = S.vias.map((v, i) => `
+      <div class="via-row"><input list="towns" data-vi="${i}" value="${esc(v)}" placeholder="Obec, např. Havlíčkův Brod" autocomplete="off">
+      <button class="del" type="button" data-vdel="${i}" aria-label="Odebrat zastávku">✕</button></div>`).join('');
+    box.querySelectorAll('[data-vi]').forEach(inp => inp.addEventListener('change', () => { S.vias[+inp.dataset.vi] = inp.value.trim(); store.set('vias', S.vias); }));
+    box.querySelectorAll('[data-vdel]').forEach(btn => btn.onclick = () => { S.vias.splice(+btn.dataset.vdel, 1); store.set('vias', S.vias); renderVias(); });
+  }
+
+  function addVia() {
+    S.vias.push('');
+    renderVias();
+    const inputs = $('vias').querySelectorAll('[data-vi]');
+    if (inputs.length) inputs[inputs.length - 1].focus();
+  }
+
+  // ---------- zapamatovaný stav baterie (kolik % a kde) ----------
+  function renderSocMem() {
+    const m = store.get('memSoc', null);
+    const el = $('socMem');
+    if (!m) { el.textContent = 'Zatím nemáš zapamatovaný stav. Až budeš někde stát, ulož tady aktuální hodnotu.'; return; }
+    const hrs = (Date.now() - m.at) / 3600000;
+    const when = new Date(m.at);
+    const hm = when.toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
+    const dt = when.toLocaleDateString('cs-CZ');
+    const age = hrs < 1 ? 'před chvílí' : hrs < 24 ? `před ${Math.round(hrs)} h` : 'dříve';
+    el.innerHTML = `Zapamatováno: <b>${m.soc} %</b> · ${dt} ${hm} · ${esc(m.place)} (${age})` +
+      (hrs > 3 ? ' <span class="warn">Stav je starý, ulož aktuální.</span>' : '');
+  }
+
+  function saveSocMem() {
+    const soc = +$('soc').value;
+    const place = $('pA').value.trim() || 'moje poloha';
+    store.set('memSoc', { soc, at: Date.now(), place });
+    renderSocMem();
+    toast(`Uloženo: ${soc} %`);
+  }
+
   function updateCons() {
     const soc = +$('soc').value;
     $('socv').textContent = soc + ' %';
@@ -392,16 +432,24 @@
         try { A = await locate(); setPoint('A', A); } catch (e) { A = null; }
       }
       const B = await resolvePoint('B');
+      const vias = [];
+      for (const v of S.vias.map(s => s.trim()).filter(Boolean)) {
+        const p = await geocode(v);
+        if (!p) { out.innerHTML = `<p class="warn">Zastávku „${esc(v)}“ nenašel. Zkus jiný název obce.</p>`; return; }
+        vias.push(p);
+      }
       if (!A || !B) { out.innerHTML = '<p class="warn">Zadej start i cíl. Start můžeš nechat prázdný – použije se tvoje poloha (povol ji v prohlížeči).</p>'; return; }
       S.pt.A = A; S.pt.B = B; savePt();
 
       let route = null, warn = '';
-      try { route = await fetchRoute(A, B); } catch (e) {
+      const pts = [A, ...vias, B];
+      try { route = await fetchRoute(pts); } catch (e) {
         warn = `Trasu se nepodařilo načíst z routovací služby (${e.message}). Počítám přímou čarou × 1,25. Pro přesnější výsledek zadej délku v poli „Délka trasy km“.`;
       }
       const userKm = +$('pkm').value || 0;
-      const straight = CORE.km(A, B);
-      const segments = route ? route.segs : fallbackSegments(A, B);
+      let straight = 0, fbSegs = [];
+      for (let i = 0; i < pts.length - 1; i++) { straight += CORE.km(pts[i], pts[i + 1]); fbSegs = fbSegs.concat(fallbackSegments(pts[i], pts[i + 1])); }
+      const segments = route ? route.segs : fbSegs;
       const totalKm = userKm || (route ? 0 : Math.round(straight * CFG.route.fallbackRoadFactor));
       const depart = new Date(`${$('pd').value || todayStr()}T${$('pt').value || '08:00'}`);
       const cmp = CORE.comparePlans({
@@ -741,11 +789,17 @@
     $('dCancel').onclick = () => { if (confirm('Opravdu zrušit celou cestu?')) { store.del('trip'); S.trip = null; closeDrive(); } };
     ['soc', 'pd', 'pto', 'pres', 'pmw'].forEach(i => $(i).addEventListener('input', updateCons));
     $('soc').value = S.soc;
+    const mem = store.get('memSoc', null);
+    if (mem && mem.soc) { S.soc = mem.soc; $('soc').value = mem.soc; store.set('soc', mem.soc); }
+    renderSocMem();
+    $('saveSoc').onclick = saveSocMem;
     $('pd').value = todayStr();
     $('pt').value = '08:00';
     $('pto').value = String(S.set.chargeTo);
     $('pres').value = String(S.set.reserve);
     $('pA').value = S.pt.A ? S.pt.A.label : '';
+    renderVias();
+    $('addVia').onclick = addVia;
     $('pB').value = S.pt.B ? S.pt.B.label : '';
     updateCons();
 

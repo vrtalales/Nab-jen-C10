@@ -82,6 +82,16 @@
           <input id="pkm" type="number" min="1" placeholder="z mapy">
         </label>
       </div>
+      <div class="viabox">
+        <h3>Zastávky po cestě (nepovinné)</h3>
+        <p class="mut small">Trasa projede těmito místy v pořadí. Nabíjecí stanice si plánovač vybere sám.</p>
+        <div id="vias"></div>
+        <div class="acts"><button class="btn o" id="addVia" type="button">+ Přidat zastávku</button></div>
+      </div>
+      <div class="memsoc">
+        <p class="mut small" id="socMem"></p>
+        <div class="acts"><button class="btn o" id="saveSoc" type="button">Zapamatovat tuto hodnotu baterie</button></div>
+      </div>
       <label class="ck"><input id="pmw" type="checkbox" checked> dálniční úseky +30 % spotřeba</label>
       <p class="cons" id="cons"></p>
       <div class="acts">
