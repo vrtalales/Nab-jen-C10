@@ -968,9 +968,12 @@
     const dest = next || t.B;
     const dist = S.gps ? Math.round(CORE.km(S.gps, dest)) : null;
     const gps = S.gps ? `GPS: ${dist} km vzdušnou čarou${next ? ' ke stanici' : ' do cíle'}` : 'GPS: čekám na polohu (povol ji v prohlížeči)';
-    const nav = next
-      ? `https://www.google.com/maps/dir/?api=1&destination=${next.y},${next.x}&travelmode=driving`
-      : `https://www.google.com/maps/dir/?api=1&destination=${t.B.y},${t.B.x}&travelmode=driving`;
+    // celá zbývající trasa: zastávky od teď až do cíle (start = tvoje poloha)
+    const pt = p => `${(+p.y).toFixed(5)},${(+p.x).toFixed(5)}`;
+    const restStops = t.stops.slice(t.idx);
+    const navQ = new URLSearchParams({ api: '1', destination: pt(t.B), travelmode: 'driving' });
+    if (restStops.length) navQ.set('waypoints', restStops.map(pt).join('|'));
+    const nav = 'https://www.google.com/maps/dir/?' + navQ.toString();
     const body = next ? `
       <div class="dcard">
         <div class="dlabel">Další zastávka ${t.idx + 1} z ${t.stops.length}</div>
@@ -984,7 +987,7 @@
         <div class="dsub">nabíjení ~${dur(next.min)} · ${next.app ? esc(next.app) : ''}</div>
         <div class="dsub">${esc(gps)}</div>
       </div>
-      <a class="dbtn go" href="${nav}" target="_blank" rel="noopener">🧭 Navigovat na stanici</a>
+      <a class="dbtn go" href="${nav}" target="_blank" rel="noopener">🧭 Navigovat celou trasu do cíle</a>
       <button class="dbtn go" id="dSend">📋 Zkopírovat cíl pro Leapmotor</button>
       <button class="dbtn" id="dRecalc">🔄 Přepočítat z aktuální polohy</button>
       <button class="dbtn ok" id="dDone">✅ Nabito, jedu dál</button>` : `
@@ -994,7 +997,7 @@
         <div class="dsub">dojedeš s cca <b>${Math.round(t.finish)} %</b></div>
         <div class="dsub">${esc(gps)}</div>
       </div>
-      <a class="dbtn go" href="${nav}" target="_blank" rel="noopener">🧭 Navigovat do cíle</a>
+      <a class="dbtn go" href="${nav}" target="_blank" rel="noopener">🧭 Navigovat celou trasu do cíle</a>
       <button class="dbtn" id="dRecalc">🔄 Přepočítat z aktuální polohy</button>
       <button class="dbtn ok" id="dDone">🏁 Jsem v cíli</button>`;
     const route = t.stops.length ? t.stops.map((s, i) => `${i + 1}. ${esc(s.name)}${i < t.idx ? ' ✓' : ''}`).join('<br>') : 'bez nabíjení';
