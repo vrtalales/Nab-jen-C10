@@ -1128,9 +1128,6 @@
     initMap();
     wire();
     fillTowns();
-    const fd = await loadFood();
-    S.foodIdx = fd && fd.rows ? buildFoodIndex(fd.rows) : null;
-    S.foodAt = fd ? fd.at : '';
     try { await loadBase(); } catch (e) {
       S.rows = []; S.dataAt = '';
       toast('Data stanic se nenačetla. Zkontroluj připojení nebo nahraj XLSX v Více.');
@@ -1138,6 +1135,12 @@
     rebuild();
     renderAll();
     updateInfo();
+    // jídlo (1,8 MB) se stahuje na pozadí, až když už jsou stanice vidět
+    loadFood().then(fd => {
+      S.foodIdx = fd && fd.rows ? buildFoodIndex(fd.rows) : null;
+      S.foodAt = fd ? fd.at : '';
+      if (S.view === 'list') renderList();
+    });
     renderBanner();
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   }

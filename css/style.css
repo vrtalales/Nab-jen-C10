@@ -223,3 +223,13 @@ table td, table th { border-bottom: 1px solid var(--line); }
 .reach.warn { border-color: #e0a040; }
 
 .round { width: 40px; height: 40px; min-width: 40px; border-radius: 50%; padding: 0; font-size: 20px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
+
+/* ---- jemné doladění v duchu Tesla (v3) ---- */
+h2 { font-size: 26px; letter-spacing: -0.02em; }
+label { letter-spacing: 0.01em; }
+.card { border-radius: 20px; border-color: rgba(63, 208, 138, 0.10); background: linear-gradient(180deg, #1b241f 0%, #161d19 100%); }
+input, select { border-radius: 12px; }
+.btn.m { background: var(--accent); color: var(--accent-ink); border: none; border-radius: 999px; font-weight: 700; letter-spacing: 0.01em; box-shadow: 0 6px 18px rgba(63, 208, 138, 0.22); }
+.btn.m:active { transform: scale(0.98); }
+.btn { border-radius: 999px; }
+.round { border-color: rgba(63, 208, 138, 0.25); }
