@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1d17">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="C10 800V">
+<title>Nabíjení C10 800V</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="vendor/markercluster/MarkerCluster.css">
+<link rel="stylesheet" href="vendor/markercluster/MarkerCluster.Default.css">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="top">
+  <h1>Nabíjení C10 800V</h1>
+  <span class="sub" id="dataInfo">Načítám stanice…</span>
+</header>
+
+<main>
+  <!-- MAPA -->
+  <section class="view active" id="v-map" aria-label="Mapa">
+    <div class="chips" role="group" aria-label="Kompatibilita">
+      <button class="chip" data-c="yes" aria-pressed="true">Nabije mě</button>
+      <button class="chip" data-c="all" aria-pressed="false">Všechny DC</button>
+      <button class="chip" data-c="ac" aria-pressed="false">AC pomalé</button>
+    </div>
+    <div class="chips" role="group" aria-label="Výkon">
+      <button class="chip" data-f="all" aria-pressed="true">Jakýkoli výkon</button>
+      <button class="chip" data-f="cheap" aria-pressed="false">Do 100 kW</button>
+      <button class="chip" data-f="ufc" aria-pressed="false">150 kW+</button>
+    </div>
+    <div class="mapwrap">
+      <div id="map" role="region" aria-label="Mapa stanic"></div>
+      <div class="mapbtns">
+        <button id="locate" aria-label="Moje poloha" title="Moje poloha">◎</button>
+      </div>
+    </div>
+    <div class="legend">
+      <span><i class="dot" style="background:#0b7a43"></i>ověřeno / Nabilo</span>
+      <span><i class="dot" style="background:#4fae6e"></i>pravděpodobně ano</span>
+      <span><i class="dot" style="background:#d08a00"></i>ověř štítek</span>
+      <span><i class="dot" style="background:#e0601c"></i>spíš ne</span>
+      <span><i class="dot" style="background:#2f6fd6"></i>AC – vlastní kabel</span>
+    </div>
+    <p class="hint">Přibliž prsty, ťukni na bod. Barva ukazuje, jestli tvůj stojan nabije.</p>
+  </section>
+
+  <!-- TRASA -->
+  <section class="view" id="v-route" aria-label="Plánovač trasy" hidden>
+    <div class="card">
+      <h2>Kam jedeš?</h2>
+      <div class="grid">
+        <label>Odkud
+          <span class="pin">
+            <input id="pA" list="towns" placeholder="Obec, např. Tábor" autocomplete="off">
+            <button id="pickA" aria-label="Vybrat start na mapě" title="Ťukni pak do mapy">📍</button>
+          </span>
+        </label>
+        <label>Kam
+          <span class="pin">
+            <input id="pB" list="towns" placeholder="Obec, např. Ostrava" autocomplete="off">
+            <button id="pickB" aria-label="Vybrat cíl na mapě" title="Ťukni pak do mapy">🏁</button>
+          </span>
+        </label>
+        <label>Baterie na startu <b id="socv"></b>
+          <input id="soc" type="range" min="5" max="100" step="1" value="80">
+        </label>
+        <label>Datum cesty <input id="pd" type="date"></label>
+        <label>Čas odjezdu <input id="pt" type="time" value="08:00"></label>
+        <label>Nabíjet na
+          <select id="pto"><option>70</option><option selected>80</option><option>90</option><option>100</option></select>
+        </label>
+        <label>Rezerva v cíli
+          <select id="pres"><option>5</option><option selected>10</option><option>15</option><option>20</option></select>
+        </label>
+        <label>Délka trasy km (nepovinné)
+          <input id="pkm" type="number" min="1" placeholder="z mapy">
+        </label>
+      </div>
+      <label class="ck"><input id="pmw" type="checkbox" checked> dálniční úseky +30 % spotřeba</label>
+      <p class="cons" id="cons"></p>
+      <div class="acts">
+        <button class="btn m" id="pgo">Naplánovat nabíjení</button>
+        <button class="btn o" id="pclr">Vymazat</button>
+      </div>
+    </div>
+    <div id="tripBanner"></div>
+    <div id="plres"></div>
+    <datalist id="towns"></datalist>
+  </section>
+
+  <!-- SEZNAM -->
+  <section class="view" id="v-list" aria-label="Seznam stanic" hidden>
+    <h2 id="lh">Nejlevnější stanice</h2>
+    <div class="bar">
+      <select id="srt" aria-label="Řadit">
+        <option value="p">Řadit: cena</option>
+        <option value="d">Řadit: vzdálenost</option>
+      </select>
+      <input id="qs" type="search" placeholder="Hledat obec, ulici, provozovatele">
+      <label>z <input id="from" type="number" min="0" max="100" value="10"> %</label>
+      <label>na <input id="to" type="number" min="0" max="100" value="80"> %</label>
+      <label class="ck"><input id="night" type="checkbox"> v noci 20–8 h</label>
+      <label class="ck"><input id="inview" type="checkbox"> jen ve výřezu mapy</label>
+    </div>
+    <p class="mut" id="kwhline"></p>
+    <div class="list" id="list"></div>
+    <div class="acts"><button class="btn o" id="more" hidden>Zobrazit další</button></div>
+  </section>
+
+  <!-- VÍCE -->
+  <section class="view" id="v-more" aria-label="Více" hidden>
+    <div class="card">
+      <h2>Moje aplikace (bez paušálu)</h2>
+      <p class="mut">Zaškrtni, co máš. Pro každou stanici se počítá nejlevnější cesta. Platba kartou se počítá vždy.</p>
+      <div id="apps"></div>
+      <div id="appt" class="tblwrap"></div>
+    </div>
+
+    <div class="card">
+      <h2>Nabije mě tenhle stojan?</h2>
+      <p class="mut">Výrobce a typ najdeš na štítku stojanu nebo na fotkách v PlugShare.</p>
+      <select id="hw" aria-label="Výrobce a model"></select>
+      <div class="verdict" id="hwv"></div>
+    </div>
+
+    <div class="card">
+      <h2>Moje stanice</h2>
+      <p class="mut">Stanici z mapy označíš v jejím detailu tlačítkem „Nabilo / Nenabilo“. Ručně tu přidáš jinou.</p>
+      <form id="mf" class="grid">
+        <label>Název / místo <input id="m_n" required placeholder="E.ON Kaufland Tábor"></label>
+        <label>Výkon kW <input id="m_kw" type="number" min="1" value="75"></label>
+        <label>Kč/kWh <input id="m_p" type="number" min="0" step="0.1" value="9.5"></label>
+        <label>Nabilo? <select id="m_ok"><option value="1">Ano</option><option value="0">Ne</option></select></label>
+        <label>&nbsp;<button class="btn m" type="submit">Uložit</button></label>
+      </form>
+      <div class="list" id="mylist"></div>
+      <div class="acts"><button class="btn o" id="gpxMine">Exportovat moje stanice (GPX)</button></div>
+    </div>
+
+    <div class="card">
+      <h2>Nastavení a data</h2>
+      <div class="grid">
+        <label>Nabíjet na (výchozí)
+          <select id="setTo"><option>70</option><option>80</option><option>90</option><option>100</option></select>
+        </label>
+        <label>Rezerva v cíli (výchozí)
+          <select id="setRes"><option>5</option><option>10</option><option>15</option><option>20</option></select>
+        </label>
+        <label>Nejnižší příjezd na stanici %
+          <input id="setMin" type="number" min="0" max="50" value="7">
+        </label>
+      </div>
+      <h3>Registr stanic</h3>
+      <p class="mut" id="dataDesc"></p>
+      <label class="btn o" for="file">Nahrát novější soubor XLSX z MPO</label>
+      <input id="file" type="file" accept=".xlsx,.xls" hidden>
+      <button class="btn o" id="resetData" hidden>Vrátit vestavěná data</button>
+      <h3>Záloha</h3>
+      <p class="mut">Data jsou jen v tomto telefonu. Zálohu ulož jako soubor a při přechodu na nový telefon ji nahraj.</p>
+      <div class="acts">
+        <button class="btn m" id="exp">Uložit zálohu</button>
+        <label class="btn o" for="impb">Obnovit ze zálohy</label>
+        <input id="impb" type="file" accept=".json,application/json" hidden>
+      </div>
+      <p class="mut" id="verNote"></p>
+    </div>
+
+    <section class="card mut small">
+      <p><b>Jak se odhaduje kompatibilita:</b> registr MPO neuvádí výrobce stojanu, proto aplikace odhaduje podle provozovatele a výkonu. Ionity a stanice 150 kW+ (kromě Tesly) bývají do 920–1000 V. E.ON a PRE staví 75–100kW stanice hlavně od Alpitronicu (do 1000 V). U 50kW stojanů je to často ABB na 500 V, takže jsou vedené jako „spíš ne“. Tesla V3 má max. ~500 V. Zelené body s plnou barvou jsou ověřené.</p>
+      <p><b>Kabel:</b> DC rychlonabíječky mají kabel CCS napevno. Veřejné AC stojany mají většinou jen zásuvku Typ 2 – vozit vlastní kabel Typ 2 (3fázový, 16–32 A). C10 800V na AC bere max. 11 kW.</p>
+      <p id="priceNote"></p>
+    </section>
+  </section>
+</main>
+
+<!-- Detail stanice -->
+<div class="sheet" id="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+  <div class="sheetcard">
+    <button class="close" id="sheetClose" aria-label="Zavřít">✕</button>
+    <div id="sheetBody"></div>
+  </div>
+</div>
+
+<nav class="tabs" aria-label="Hlavní menu">
+  <button data-view="map" class="active">🗺️<span>Mapa</span></button>
+  <button data-view="route">🧭<span>Trasa</span></button>
+  <button data-view="list">📋<span>Seznam</span></button>
+  <button data-view="more">⚙️<span>Více</span></button>
+</nav>
+
+<!-- REŽIM PRO ŘIDIČE (celá obrazovka) -->
+<div class="drive" id="drive" hidden aria-label="Jízda">
+  <div class="drivehead"><span id="dMode"></span><button id="dClose" class="dsmall">Zavřít</button></div>
+  <div id="dBody"></div>
+  <button class="dsmall dcancel" id="dCancel">Zrušit celou cestu</button>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<script src="vendor/leaflet/leaflet.js"></script>
+<script src="vendor/markercluster/leaflet.markercluster.js"></script>
+<script src="vendor/xlsx/xlsx.full.min.js"></script>
+<script src="js/config.js"></script>
+<script src="js/core.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

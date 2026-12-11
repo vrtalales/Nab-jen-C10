@@ -1,0 +1,850 @@
+/*
+ * APLIKACE – uživatelské rozhraní. Logika cen a plánu je v core.js, parametry v config.js.
+ */
+(function () {
+  'use strict';
+  const CFG = CONFIG, CORE = window.CORE;
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmt = (n, d = 2) => (+n).toLocaleString('cs-CZ', { maximumFractionDigits: d });
+  const hm = d => d.toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
+  const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
+  // ---------- úložiště (jen v tomto telefonu) ----------
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem('c10.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem('c10.' + k, JSON.stringify(v)); return true; } catch (e) { toast('Nepodařilo se uložit – je plné úložiště prohlížeče.'); return false; } },
+    del(k) { try { localStorage.removeItem('c10.' + k); } catch (e) { /* nic */ } },
+  };
+
+  let toastT = null;
+  function toast(msg) {
+    const t = $('toast'); t.textContent = msg; t.hidden = false;
+    clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 3200);
+  }
+
+  // ---------- stav ----------
+  const defaultApps = Object.fromEntries(CFG.apps.map(a => [a.id, !!a.default]));
+  const S = {
+    view: 'map',
+    aliases: store.get('aliases', {}),
+    rows: null, dataAt: '', ownData: false,
+    stations: [], manual: [], byId: new Map(),
+    marks: store.get('marks', {}),
+    manualList: store.get('manualList', []),
+    apps: Object.assign({}, defaultApps, store.get('apps', {})),
+    silver: store.get('silver', false),
+    pt: store.get('pt', { A: null, B: null }),
+    set: {
+      chargeTo: store.get('chargeTo', CFG.defaults.chargeTo),
+      reserve: store.get('reserve', CFG.defaults.reserve),
+      minArr: store.get('minArr', CFG.defaults.minArrival),
+    },
+    soc: store.get('soc', CFG.defaults.soc),
+    compat: 'yes', power: 'all', shown: 40,
+    sel: null, pickMode: null, map: null, cluster: null, routeLayer: null, meLayer: null,
+    lastPlan: null, routeCache: {}, gps: null,
+  };
+  S.pt.A = S.pt.A || null; S.pt.B = S.pt.B || null;
+
+  // Zobrazované jméno stanice: tvoje pojmenování, jinak název z registru
+  function nm(s) { return (S.aliases && S.aliases[s.key]) || s.name; }
+  function saveMarks() { store.set('marks', S.marks); }
+  function saveApps() { store.set('apps', S.apps); store.set('silver', S.silver); }
+  function savePt() { store.set('pt', S.pt); }
+
+  // ---------- data ----------
+  async function loadBase() {
+    const own = store.get('mpo', null);
+    if (own && own.rows) { S.rows = own.rows; S.dataAt = own.at; S.ownData = true; return; }
+    if (window.__C10_DATA__) { S.rows = window.__C10_DATA__.rows; S.dataAt = window.__C10_DATA__.at; S.ownData = false; return; }
+    const r = await fetch('data/stations.json');
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    S.rows = j.rows; S.dataAt = j.at; S.ownData = false;
+  }
+
+  function ctxFor(s) {
+    return { ac: !s.dc || S.compat === 'ac', night: $('night').checked, silver: S.silver, enabled: S.apps };
+  }
+
+  function rebuild() {
+    const list = CORE.mergeKnown(CORE.buildFromRows(S.rows || []), CFG.knownStations);
+    const keys = new Set(list.map(s => s.key));
+    for (const [k, m] of Object.entries(S.marks)) {
+      if (keys.has(k) || m.x == null) continue;
+      list.push({ src: 'mark', key: k, name: m.name, addr: m.addr || '', city: m.city || '', op: m.op || '', net: m.net,
+        dc: m.dc || 0, ac: m.ac || 0, kw: m.dc || m.ac || 0, x: m.x, y: m.y, hours: '' });
+    }
+    S.byId = new Map();
+    list.forEach((s, i) => {
+      s.id = 'i' + i;
+      const vv = CORE.verdictOf(s, S.marks);
+      s.v = vv.v; s.why = vv.why;
+      if (s.src === 'mark' || s.src === 'mpo' || s.src === 'known') { /* ok */ }
+      S.byId.set(s.id, s);
+    });
+    S.stations = list;
+    S.manual = S.manualList.map((m, i) => {
+      const s = { src: 'manual', id: 'm' + i, name: m.n, addr: '', city: '', op: '', net: null,
+        dc: +m.kw || 0, ac: 0, kw: +m.kw || 0, price: +m.p || 0, x: null, y: null, hours: '',
+        v: m.ok === '1' ? 'my' : 'myno', why: null, note: m.d ? 'označeno ' + m.d : '' };
+      S.byId.set(s.id, s);
+      return s;
+    });
+  }
+
+  function passes(s) {
+    if (s.v === 'myno' && S.compat !== 'all') return false;
+    if (S.compat === 'ac') return (s.ac || 0) > 0;
+    if (!s.dc) return false;
+    if (S.compat === 'yes' && !['ok', 'lik', 'my'].includes(s.v)) return false;
+    if (S.power === 'cheap' && s.dc > 100) return false;
+    if (S.power === 'ufc' && s.dc < 150) return false;
+    return true;
+  }
+
+  function updateInfo() {
+    const n = S.stations.filter(s => s.src === 'mpo').length;
+    const d = S.stations.filter(s => s.src === 'mpo' && s.dc > 0).length;
+    $('dataInfo').textContent = S.rows ? `Registr MPO k ${S.dataAt}: ${n} stanic, ${d} s DC CCS` : 'Data stanic nejsou k dispozici';
+    $('dataDesc').textContent = (S.ownData ? 'Používáš vlastní nahraný soubor. ' : 'Vestavěná data. ') +
+      `Stav k ${S.dataAt}, ${n} stanic (${d} rychlých DC). Až MPO vydá novější, stáhni XLSX z mpo.gov.cz (Energetika → Statistika a evidence čerpacích a dobíjecích stanic) a nahraj ho zde.`;
+    $('resetData').hidden = !S.ownData;
+    $('priceNote').textContent = CFG.priceValidity;
+    $('verNote').textContent = 'Aplikace: ' + (CFG.version || 'v1') + '.';
+  }
+
+  // ---------- mapa ----------
+  function initMap() {
+    S.map = L.map('map', { zoomControl: false }).setView([49.8, 15.5], 7);
+    L.control.zoom({ position: 'topleft' }).addTo(S.map);
+    // updateWhenIdle + menší okraj: méně dlaždic se stahuje při tahání mapy po mobilním připojení
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap', updateWhenIdle: true, keepBuffer: 1 }).addTo(S.map);
+    // chunkedLoading vypnuto: přidávání po dávkách s pauzami zdržovalo zobrazení filtru;
+    // ~2000 bodů se přidá najednou rychle
+    S.cluster = L.markerClusterGroup({ maxClusterRadius: 40, showCoverageOnHover: false, chunkedLoading: false });
+    S.map.addLayer(S.cluster);
+    S.routeLayer = L.layerGroup().addTo(S.map);
+    S.map.on('click', e => {
+      if (!S.pickMode) return;
+      setPoint(S.pickMode, { n: 'bod na mapě', x: e.latlng.lng, y: e.latlng.lat });
+      S.pickMode = null; syncPickButtons();
+      showView('route');
+    });
+    S.map.on('moveend', () => { if (S.view === 'list' && $('inview').checked) renderList(); });
+  }
+
+  // jedna sdílená ikona pro každou barvu (dříve se vytvářela nová pro každou stanici)
+  const pinIcons = {};
+  function pinIcon(color) {
+    if (!pinIcons[color]) pinIcons[color] = L.divIcon({ className: '', html: `<span class="pinm" style="background:${color}"></span>`, iconSize: [16, 16], iconAnchor: [8, 8] });
+    return pinIcons[color];
+  }
+
+  function markerFor(s) {
+    const col = s.dc ? (CFG.verdicts[s.v] || {}).color : CFG.verdicts.ac.color;
+    const color = s.v === 'ac' ? CFG.verdicts.ac.color : (col || '#888');
+    const m = L.marker([s.y, s.x], { icon: pinIcon(color), title: nm(s) });
+    m.on('click', () => openSheet(s));
+    return m;
+  }
+
+  function renderMap() {
+    if (!S.map) return;
+    S.cluster.clearLayers();
+    const arr = [];
+    for (const s of S.stations) if (s.x != null && passes(s)) arr.push(markerFor(s));
+    S.cluster.addLayers(arr);
+  }
+
+  function refreshRouteLayer() {
+    if (!S.map) return;
+    S.routeLayer.clearLayers();
+    const p = S.lastPlan;
+    if (p && p.plan.segs && p.plan.segs.length) {
+      const pts = [[p.plan.segs[0].a.y, p.plan.segs[0].a.x], ...p.plan.segs.map(g => [g.b.y, g.b.x])];
+      L.polyline(pts, { color: '#0f1d17', weight: 5, opacity: 0.8 }).addTo(S.routeLayer);
+    }
+    if (S.pt.A && S.pt.A.x != null) L.marker([S.pt.A.y, S.pt.A.x], { icon: L.divIcon({ className: '', html: '<div class="abm">S</div>', iconSize: [24, 24], iconAnchor: [12, 12] }) }).addTo(S.routeLayer);
+    if (S.pt.B && S.pt.B.x != null) L.marker([S.pt.B.y, S.pt.B.x], { icon: L.divIcon({ className: '', html: '<div class="abm">C</div>', iconSize: [24, 24], iconAnchor: [12, 12] }) }).addTo(S.routeLayer);
+    if (p) p.plan.stops.forEach((t, i) => {
+      const m = L.marker([t.s.y, t.s.x], { icon: L.divIcon({ className: '', html: `<div class="stopm">${i + 1}</div>`, iconSize: [26, 26], iconAnchor: [13, 13] }) });
+      m.on('click', () => openSheet(t.s));
+      m.addTo(S.routeLayer);
+    });
+  }
+
+  function fitRoute() {
+    if (!S.map) return;
+    if (S.view !== 'map') { S.pendingFit = true; return; }
+    S.pendingFit = false;
+    const pts = [];
+    if (S.lastPlan) for (const g of S.lastPlan.plan.segs) pts.push([g.a.y, g.a.x]);
+    if (S.pt.A && S.pt.A.x != null) pts.push([S.pt.A.y, S.pt.A.x]);
+    if (S.pt.B && S.pt.B.x != null) pts.push([S.pt.B.y, S.pt.B.x]);
+    if (pts.length) S.map.fitBounds(pts, { padding: [30, 30], maxZoom: 12 });
+  }
+
+  // ---------- seznam ----------
+  function renderList() {
+    const from = +$('from').value || 0, to = +$('to').value || 0;
+    const K = CORE.kwhFor(from, to);
+    $('kwhline').textContent = `Dobiješ ${fmt(K, 1)} kWh (z ${from} na ${to} %).`;
+    const origin = S.gps || S.pt.A;
+    const q = $('qs').value.trim().toLowerCase();
+    const inview = $('inview').checked && S.map && S.view === 'list';
+    const bounds = inview ? S.map.getBounds() : null;
+    let L_ = S.stations.concat(S.manual).filter(s => passes(s) &&
+      (!q || [s.name, s.city, s.addr, s.op].join(' ').toLowerCase().includes(q)) &&
+      (!bounds || s.x == null || bounds.contains([s.y, s.x])));
+    for (const s of L_) {
+      s._p = CORE.bestPrice(s, ctxFor(s));
+      s._k = origin && s.x != null ? Math.round(CORE.km(origin, s)) : null;
+    }
+    if ($('srt').value === 'd' && origin) L_.sort((a, b) => (a._k ?? 1e9) - (b._k ?? 1e9));
+    else L_.sort((a, b) => ((a._p ? a._p[1] : 99) - (b._p ? b._p[1] : 99)) || b.dc - a.dc);
+    $('lh').textContent = bounds ? 'Stanice ve výřezu mapy' : 'Nejlevnější stanice';
+    $('list').innerHTML = L_.slice(0, S.shown).map(s => {
+      const p = s._p;
+      const dotCol = s.dc ? (CFG.verdicts[s.v] || {}).color : CFG.verdicts.ac.color;
+      const kwTxt = s.dc ? `${s.dc} kW DC` : (s.ac ? `${s.ac} kW AC` : `${s.kw} kW`);
+      const cable = (!s.dc && s.acCable === 'zasuvka') ? ' · <b>🔌 vlastní kabel</b>' : '';
+      const dist = s._k != null ? ` · <b>${s._k} km</b>` : '';
+      return `<button class="row" data-id="${s.id}">
+        <span><span class="t"><i class="dot" style="background:${dotCol}"></i><span>${esc(nm(s))}</span></span>
+        <span class="s">${esc([s.addr, s.city].filter(Boolean).join(', '))} · ${kwTxt}${cable}${dist}</span></span>
+        <span class="p">${p ? fmt(Math.round(p[1] * K)) + ' Kč' : '?'}<small>${p ? fmt(p[1]) + ' Kč/kWh · ' + esc(p[0]) : 'cena neznámá'}</small></span>
+      </button>`;
+    }).join('') || '<p class="mut">Nic nenalezeno. Zkus jiné filtry nebo vypni „jen ve výřezu mapy“.</p>';
+    $('more').hidden = L_.length <= S.shown;
+  }
+
+  // ---------- detail (spodní karta) ----------
+  function openSheet(s) {
+    if (!s) return;
+    S.sel = s;
+    const ctx = ctxFor(s);
+    const offers = CORE.offersFor(s, ctx);
+    const best = offers[0];
+    const from = +$('from').value || 0, to = +$('to').value || 0;
+    const K = CORE.kwhFor(from, to);
+    const vt = CFG.verdicts[s.v] || { label: 'Neznámé', color: '#888' };
+    const q = s.x != null ? `${s.y},${s.x}` : encodeURIComponent(`${s.name} ${s.city || ''}`);
+    const mark = S.marks[s.key];
+    $('sheetBody').innerHTML = `
+      <h3 id="sheetTitle">${esc(nm(s))}</h3>
+      ${nm(s) !== s.name ? `<div class="mut small">${esc(s.name)}</div>` : ''}
+      <div style="color:${vt.color};font-weight:700;margin-bottom:4px">${esc(vt.label)}</div>
+      <dl class="kv">
+        ${s.op ? `<dt>Provozovatel</dt><dd>${esc(s.op)}</dd>` : ''}
+        <dt>Místo</dt><dd>${esc([s.addr, s.city].filter(Boolean).join(', ') || '–')}</dd>
+        <dt>Výkon</dt><dd>${s.dc ? `DC ${s.dc} kW` : ''}${s.dc && s.ac ? ' · ' : ''}${s.ac ? `AC ${s.ac} kW <span class="mut">(auto bere max. 11 kW)</span>` : ''}${!s.dc && !s.ac && s.kw ? `${s.kw} kW` : ''}</dd>
+        ${s.dc ? '<dt>Kabel</dt><dd>DC: kabel CCS je u stojanu</dd>' : ''}
+        ${s.ac ? `<dt>AC kabel</dt><dd>${s.acCable === 'zasuvka' ? '<b>jen zásuvka – vezmi si vlastní kabel Typ 2</b>' : 'kabel Typ 2 je u stojanu'}</dd>` : ''}
+        ${s.hours ? `<dt>Otevřeno</dt><dd>${esc(s.hours)}</dd>` : ''}
+        ${s.hw ? `<dt>Stojan</dt><dd>${esc(s.hw)}</dd>` : ''}
+        <dt>Cena</dt><dd>${best ? `<b class="nw">${fmt(best[1])} Kč/kWh</b> <span class="mut">· ${esc(best[0])}</span>` : 'neznámá pro tvoje aplikace – viz aplikace provozovatele'}
+          ${offers.length > 1 ? `<br><span class="mut">${offers.slice(1).map(o => esc(o[0]) + ' ' + fmt(o[1])).join(' · ')}</span>` : ''}</dd>
+        ${best ? `<dt>Nabití</dt><dd class="nw">${fmt(Math.round(best[1] * K))} Kč za ${fmt(Math.round(K))} kWh (${from} → ${to} %)</dd>` : ''}
+        ${s.note ? `<dt>Pozn.</dt><dd>${esc(s.note)}</dd>` : ''}
+      </dl>
+      ${s.why ? `<div class="verdict">${esc(s.why)}</div>` : ''}
+      ${s.src !== 'manual' ? `<div class="acts"><input id="aliasIn" placeholder="Tvoje jméno, např. Tábor – Penny" value="${esc(S.aliases[s.key] || '')}" style="flex:1 1 200px"><button class="btn o" data-alias="1">Uložit jméno</button></div>` : ''}
+      <div class="acts">
+        ${s.x != null ? `<button class="btn m" data-send="1">Zkopírovat pro Leapmotor</button><a class="btn m" href="https://mapy.cz/zakladni?q=${q}" target="_blank" rel="noopener">Mapy.cz</a>
+        <a class="btn m" href="https://www.google.com/maps/search/?api=1&query=${q}" target="_blank" rel="noopener">Google Mapy</a>` : ''}
+      </div>
+      ${s.src !== 'manual' && s.x != null ? `<div class="acts">
+        <button class="btn o" data-mark="1">Nabilo ✓</button>
+        <button class="btn o" data-mark="0">Nenabilo</button>
+        ${mark ? '<button class="btn o" data-mark="x">Zrušit moje označení</button>' : ''}
+      </div>` : ''}
+      <p class="mut small">Ceny a stav jsou odhad. Cenu vždy potvrdí aplikace provozovatele.</p>`;
+    $('sheet').hidden = false;
+  }
+  function closeSheet() { $('sheet').hidden = true; S.sel = null; }
+
+  function markSelected(act) {
+    const s = S.sel; if (!s) return;
+    if (act === 'x') {
+      delete S.marks[s.key];
+    } else {
+      const best = CORE.bestPrice(s, ctxFor(s));
+      S.marks[s.key] = { ok: act, name: s.name, addr: s.addr || '', city: s.city || '', op: s.op || '', net: s.net,
+        x: s.x, y: s.y, dc: s.dc || 0, ac: s.ac || 0, price: best ? best[1] : null, date: new Date().toLocaleDateString('cs-CZ') };
+    }
+    saveMarks(); rebuild();
+    const again = S.stations.find(x => x.key === s.key);
+    renderAll();
+    if (again) openSheet(again); else closeSheet();
+    toast(act === 'x' ? 'Označení zrušeno' : (act === '1' ? 'Uloženo: stanice nabíjí' : 'Uloženo: stanice nenabila'));
+  }
+
+  // ---------- plánovač ----------
+  function setPoint(which, p) {
+    p.label = p.n === 'bod na mapě' ? `bod na mapě (${p.y.toFixed(3)}, ${p.x.toFixed(3)})` : p.n;
+    S.pt[which] = p; $(which === 'A' ? 'pA' : 'pB').value = p.label;
+    savePt(); S.lastPlan = null; $('plres').innerHTML = ''; refreshRouteLayer(); updateCons();
+  }
+  function syncPickButtons() {
+    $('pickA').setAttribute('aria-pressed', S.pickMode === 'A');
+    $('pickB').setAttribute('aria-pressed', S.pickMode === 'B');
+  }
+
+  function geocodeLocal(q) {
+    const t = CORE.findTown(q, CFG.towns.map(([n, x, y]) => ({ n, x, y })));
+    return t ? { n: t.n, label: t.n, x: t.x, y: t.y } : null;
+  }
+  async function geocode(q) {
+    const t = geocodeLocal(q);
+    if (t) return t;
+    const r = await fetch(`${CFG.route.nominatimUrl}?format=json&countrycodes=cz&limit=1&q=${encodeURIComponent(q)}`, { headers: { 'Accept-Language': 'cs' } });
+    if (!r.ok) throw new Error('geocode');
+    const j = await r.json();
+    if (!j.length) return null;
+    return { n: q, label: q, x: +j[0].lon, y: +j[0].lat };
+  }
+
+  function locate() {
+    return new Promise((res, rej) => {
+      if (!navigator.geolocation) return rej(new Error('nogeo'));
+      navigator.geolocation.getCurrentPosition(
+        p => { S.gps = { n: 'Moje poloha', label: 'Moje poloha', x: p.coords.longitude, y: p.coords.latitude }; res(S.gps); },
+        () => rej(new Error('denied')),
+        { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 });
+    });
+  }
+
+  async function resolvePoint(which) {
+    const v = $(which === 'A' ? 'pA' : 'pB').value.trim();
+    if (!v) return null;
+    if (S.pt[which] && S.pt[which].label === v) return S.pt[which];
+    const p = await geocode(v);
+    if (p) setPoint(which, p);
+    return p;
+  }
+
+  async function fetchRoute(A, B) {
+    const key = `${A.x.toFixed(5)},${A.y.toFixed(5)};${B.x.toFixed(5)},${B.y.toFixed(5)}`;
+    if (S.routeCache[key]) return S.routeCache[key];
+    // zkusí každý server z configu; při chybě pokračuje na další
+    let j = null, lastErr = null;
+    for (const base of CFG.route.osrmUrls) {
+      try {
+        const r = await fetch(`${base}${key}?overview=full&geometries=geojson&steps=true&annotations=false`);
+        if (!r.ok) { lastErr = 'HTTP ' + r.status; continue; }
+        const data = await r.json();
+        if (data.code === 'Ok' && data.routes && data.routes.length) { j = data; break; }
+        lastErr = 'kód ' + data.code;
+      } catch (e) { lastErr = 'síť: ' + (e.message || 'chyba'); }
+    }
+    if (!j) throw new Error(lastErr || 'noroute');
+    const rt = j.routes[0];
+    const segs = [];
+    for (const leg of rt.legs) for (const st of leg.steps) {
+      const c = st.geometry.coordinates;
+      if (!c || c.length < 2) continue;
+      const mw = /^(D|E)\s?\d/i.test(st.ref || '') || (st.intersections || []).some(i => (i.classes || []).includes('motorway'));
+      const pts = c.map(([x, y]) => ({ x, y }));
+      const lens = [];
+      let tot = 0;
+      for (let i = 1; i < pts.length; i++) { const d = CORE.km(pts[i - 1], pts[i]); lens.push(d); tot += d; }
+      const hStep = (st.duration || 0) / 3600;
+      for (let i = 1; i < pts.length; i++) {
+        const d = lens[i - 1];
+        segs.push({ a: pts[i - 1], b: pts[i], d, mw, h: tot > 0 ? hStep * d / tot : 0 });
+      }
+    }
+    const out = { segs, km: rt.distance / 1000 };
+    S.routeCache[key] = out;
+    return out;
+  }
+
+  function fallbackSegments(A, B) {
+    const n = 40, segs = [];
+    for (let i = 0; i < n; i++) {
+      const p = { x: A.x + (B.x - A.x) * i / n, y: A.y + (B.y - A.y) * i / n };
+      const q = { x: A.x + (B.x - A.x) * (i + 1) / n, y: A.y + (B.y - A.y) * (i + 1) / n };
+      const d = CORE.km(p, q);
+      segs.push({ a: p, b: q, d, mw: false, h: d / CFG.route.avgSpeedKmh });
+    }
+    return segs;
+  }
+
+  function updateCons() {
+    const soc = +$('soc').value;
+    $('socv').textContent = soc + ' %';
+    const d = $('pd').value ? new Date($('pd').value + 'T12:00') : new Date();
+    const w = CORE.isWinter(d);
+    const c = w ? CFG.consumption.winter : CFG.consumption.summer;
+    const rng = Math.max(0, Math.round((soc - (+$('pres').value)) / 100 * CFG.car.batteryKwh / (c / 100)));
+    $('cons').innerHTML = `Spotřeba <b>${c} kWh/100 km</b> <span class="mut">(${w ? 'zima, listopad–únor' : 'léto'}${$('pmw').checked ? `; dálnice ${fmt(c * CFG.consumption.motorwayFactor, 1)}` : ''})</span> · dojezd s rezervou <b>${rng} km</b>`;
+    S.soc = soc; store.set('soc', soc);
+  }
+
+  async function doPlan() {
+    const out = $('plres');
+    out.innerHTML = '<p class="mut">Počítám trasu…</p>';
+    try {
+      let A = await resolvePoint('A');
+      if (!A) {
+        try { A = await locate(); setPoint('A', A); } catch (e) { A = null; }
+      }
+      const B = await resolvePoint('B');
+      if (!A || !B) { out.innerHTML = '<p class="warn">Zadej start i cíl. Start můžeš nechat prázdný – použije se tvoje poloha (povol ji v prohlížeči).</p>'; return; }
+      S.pt.A = A; S.pt.B = B; savePt();
+
+      let route = null, warn = '';
+      try { route = await fetchRoute(A, B); } catch (e) {
+        warn = `Trasu se nepodařilo načíst z routovací služby (${e.message}). Počítám přímou čarou × 1,25. Pro přesnější výsledek zadej délku v poli „Délka trasy km“.`;
+      }
+      const userKm = +$('pkm').value || 0;
+      const straight = CORE.km(A, B);
+      const segments = route ? route.segs : fallbackSegments(A, B);
+      const totalKm = userKm || (route ? 0 : Math.round(straight * CFG.route.fallbackRoadFactor));
+      const depart = new Date(`${$('pd').value || todayStr()}T${$('pt').value || '08:00'}`);
+      const cmp = CORE.comparePlans({
+        segments, totalKm, startSoc: +$('soc').value, chargeTo: +$('pto').value, reserve: +$('pres').value,
+        minArr: S.set.minArr, stations: S.stations, depart, winter: CORE.isWinter(depart), silver: S.silver,
+        enabled: S.apps, motorwayOn: $('pmw').checked,
+      });
+      S.lastCmp = { cmp, A, B, depart, warn };
+      setShowKind(S.showKind || 'cheap');
+      out.innerHTML = renderCompare();
+    } catch (e) {
+      out.innerHTML = `<p class="no">Něco se nepovedlo: ${esc(e.message || e)}</p>`;
+    }
+  }
+
+  const dur = min => { const m = Math.round(min); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
+  const gmapsRoute = (A, B, stops) => {
+    const wp = stops.map(t => `${t.s.y},${t.s.x}`).join('|');
+    return `https://www.google.com/maps/dir/?api=1&origin=${A.y},${A.x}&destination=${B.y},${B.x}&travelmode=driving${wp ? '&waypoints=' + encodeURIComponent(wp) : ''}`;
+  };
+
+  function planCard(plan, kind, L) {
+    const isFast = kind === 'fast';
+    const total = plan.tcum * 60 + plan.totalMin;
+    const arrive = new Date(L.depart.getTime() + total * 60000);
+    const stopsHtml = plan.stops.map((t, i) => {
+      const price = t.price == null ? '?' : fmt(Math.round(t.price * t.kwh)) + ' Kč';
+      return `<li data-n="${i + 1}"><b>${esc(nm(t.s))}</b> <span class="mut">${Math.round(t.d)} km · ${t.s.dc} kW</span><br>
+        v ${hm(t.when)} · ${Math.round(t.arr)} % → ${Math.round(t.tgt)} % · ${dur(t.min)} · <b>${price}</b>
+        <button class="del" data-stop="${t.s.id}" style="min-height:32px">detail</button></li>`;
+    }).join('');
+    return `<div class="card">
+      <p class="kind">${isFast ? '⚡ Nejrychleji' : '💰 Nejlevněji'}</p>
+      <p class="bigline"><b>${fmt(Math.round(plan.totalCost))} Kč</b> za nabíjení · <b>${dur(total)}</b> celkem</p>
+      <p class="mut small">${plan.stops.length} ${plan.stops.length === 1 ? 'zastávka' : plan.stops.length < 5 && plan.stops.length ? 'zastávky' : 'zastávek'} · dojedeš cca ${hm(arrive)} s ${Math.round(plan.finish)} %${plan.unknownPrice ? ' · některá cena neznámá' : ''}</p>
+      ${plan.fail ? `<p class="no">${esc(plan.fail)}</p>` : ''}
+      <ol class="tl">${stopsHtml || '<li data-n="✓">Dojedeš bez nabíjení.</li>'}</ol>
+      <div class="acts">
+        <button class="btn m" data-trip="${kind}">Jedu tudy</button>
+        <button class="btn o" data-show="${kind}">Na mapě</button>
+        <a class="btn o" href="${gmapsRoute(L.A, L.B, plan.stops)}" target="_blank" rel="noopener">Google Mapy</a>
+        <button class="btn o" data-gpx="${kind}">GPX pro auto</button>
+      </div>
+    </div>`;
+  }
+
+  function renderCompare() {
+    const L = S.lastCmp, c = L.cmp;
+    const t = c.timeSavedMin, e = c.extraCost;
+    const timeTxt = t >= 0 ? `rychlejší o <b>${t} min</b>` : `pomalejší o ${-t} min`;
+    const costTxt = e >= 0 ? `dražší o <b>${e} Kč</b>` : `levnější o ${-e} Kč`;
+    const advice = Math.abs(t) <= 3 ? 'Čas je skoro stejný – jeď nejlevněji.'
+      : (t > 0 && e / t > 15 ? `Každá ušetřená minuta stojí cca ${Math.round(e / t)} Kč.` : '');
+    return `${L.warn ? `<p class="warn">${esc(L.warn)}</p>` : ''}
+      <p class="mut" style="margin:4px 2px">Z <b>${esc(L.A.label || L.A.n)}</b> do <b>${esc(L.B.label || L.B.n)}</b> · odjezd ${hm(L.depart)} · start ${Math.round(+$('soc').value)} %</p>
+      <div class="cmp"><b>Nejrychleji:</b> ${timeTxt}, ${costTxt}. ${advice}</div>
+      <div class="pair">${planCard(c.cheap, 'cheap', L)}${planCard(c.fast, 'fast', L)}</div>
+      <p class="mut small">Čas = jízda + nabíjení + objížďky. Ceny a časy jsou odhad.</p>`;
+  }
+
+  // Pošli do auta: do schránky jdou jen souřadnice (v aplikaci Leapmotor fungují lépe než název)
+  async function copyForCar(st) {
+    const addr = [st.addr, st.city].filter(Boolean).join(', ');
+    const text = `${(+st.y).toFixed(5)}, ${(+st.x).toFixed(5)}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('Zkopírovány souřadnice. Vlož je do hledání v aplikaci Leapmotor.');
+    } catch (e) {
+      window.prompt('Zkopíruj a vlož do aplikace Leapmotor:', text);
+    }
+  }
+
+  function download(filename, text, type) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type }));
+    a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+
+  // Trasa jako GPX: start, zastávky, cíl – pro navigaci v autě (USB, Bluetooth, mapy)
+  function exportTripGpx(kind) {
+    const L = S.lastCmp; if (!L) return;
+    const pts = [{ name: 'Start: ' + (L.A.label || L.A.n), lat: L.A.y, lon: L.A.x }]
+      .concat(L.cmp[kind].stops.map((t, i) => ({
+        name: `${i + 1}. ${nm(t.s)}`, lat: t.s.y, lon: t.s.x,
+        desc: `přijedeš ${Math.round(t.arr)} %, nabiješ na ${Math.round(t.tgt)} %, ${t.price == null ? '' : fmt(t.price) + ' Kč/kWh'}`,
+      })))
+      .concat([{ name: 'Cíl: ' + (L.B.label || L.B.n), lat: L.B.y, lon: L.B.x }]);
+    download(`c10-${kind}-${todayStr()}.gpx`, CORE.buildGpx(`Cesta ${kind === 'fast' ? 'nejrychleji' : 'nejlevněji'}`, pts), 'application/gpx+xml');
+    toast('GPX uložen. Otevři ho v navigaci nebo ulož na USB.');
+  }
+
+  function exportMarksGpx() {
+    const pts = Object.entries(S.marks).filter(([, m]) => m.x != null).map(([k, m]) => ({
+      name: (S.aliases[k] || m.name) + (m.ok === '1' ? ' ✓' : ' ✗'), lat: m.y, lon: m.x,
+      desc: `${m.op || ''} ${m.dc ? m.dc + ' kW DC' : ''} ${m.price != null ? fmt(m.price) + ' Kč/kWh' : ''}`.trim(),
+    }));
+    if (!pts.length) { toast('Zatím nemáš žádnou označenou stanici.'); return; }
+    download(`c10-moje-stanice-${todayStr()}.gpx`, CORE.buildGpx('Moje nabíjecí stanice', pts), 'application/gpx+xml');
+  }
+
+  function setShowKind(kind) {
+    S.showKind = kind;
+    S.lastPlan = { plan: S.lastCmp.cmp[kind] };
+    refreshRouteLayer(); fitRoute();
+  }
+
+  // ---------- rozjetá cesta a režim pro řidiče ----------
+  let watchId = null, wakeLock = null;
+
+  function startTrip(kind) {
+    const L = S.lastCmp; if (!L) return;
+    const p = L.cmp[kind];
+    const trip = {
+      kind, A: L.A, B: L.B, depart: L.depart.toISOString(), finish: p.finish, km: p.km,
+      stops: p.stops.map(t => ({ id: t.s.id, name: nm(t.s), addr: t.s.addr, city: t.s.city, x: t.s.x, y: t.s.y, dc: t.s.dc,
+        d: t.d, arr: t.arr, tgt: t.tgt, kwh: t.kwh, min: t.min, price: t.price, app: t.app })),
+      idx: 0,
+    };
+    store.set('trip', trip); S.trip = trip;
+    openDrive();
+  }
+
+  function renderBanner() {
+    const t = store.get('trip', null);
+    $('tripBanner').innerHTML = t ? `<div class="banner"><span>Rozjetá cesta do <b>${esc(t.B.label || t.B.n)}</b><br><span class="small">${t.stops.length} zastávek · ${t.kind === 'fast' ? 'nejrychleji' : 'nejlevněji'}</span></span><button class="btn m" id="resumeTrip">Pokračovat</button></div>` : '';
+  }
+
+  function renderDrive() {
+    const t = S.trip;
+    if (!t) { $('dBody').innerHTML = '<p>Žádná jízda.</p>'; return; }
+    $('dMode').textContent = t.kind === 'fast' ? '⚡ Nejrychleji' : '💰 Nejlevněji';
+    const next = t.stops[t.idx];
+    const dest = next || t.B;
+    const dist = S.gps ? Math.round(CORE.km(S.gps, dest)) : null;
+    const gps = S.gps ? `GPS: ${dist} km vzdušnou čarou${next ? ' ke stanici' : ' do cíle'}` : 'GPS: čekám na polohu (povol ji v prohlížeči)';
+    const nav = next
+      ? `https://www.google.com/maps/dir/?api=1&destination=${next.y},${next.x}&travelmode=driving`
+      : `https://www.google.com/maps/dir/?api=1&destination=${t.B.y},${t.B.x}&travelmode=driving`;
+    const body = next ? `
+      <div class="dcard">
+        <div class="dlabel">Další zastávka ${t.idx + 1} z ${t.stops.length}</div>
+        <div class="dname">${esc(next.name)}</div>
+        <div class="dsub">${esc(next.city || '')} · ${next.dc} kW</div>
+        <div class="dbigs">
+          <div><span>přijedeš</span><b>${Math.round(next.arr)} %</b></div>
+          <div><span>nabij na</span><b>${Math.round(next.tgt)} %</b></div>
+          <div><span>cena</span><b>${next.price == null ? '?' : fmt(Math.round(next.price * next.kwh))} Kč</b></div>
+        </div>
+        <div class="dsub">nabíjení ~${dur(next.min)} · ${next.app ? esc(next.app) : ''}</div>
+        <div class="dsub">${esc(gps)}</div>
+      </div>
+      <a class="dbtn go" href="${nav}" target="_blank" rel="noopener">🧭 Navigovat na stanici</a>
+      <button class="dbtn go" id="dSend">📋 Zkopírovat cíl pro Leapmotor</button>
+      <button class="dbtn ok" id="dDone">✅ Nabito, jedu dál</button>` : `
+      <div class="dcard">
+        <div class="dlabel">Poslední úsek</div>
+        <div class="dname">Do cíle: ${esc(t.B.label || t.B.n)}</div>
+        <div class="dsub">dojedeš s cca <b>${Math.round(t.finish)} %</b></div>
+        <div class="dsub">${esc(gps)}</div>
+      </div>
+      <a class="dbtn go" href="${nav}" target="_blank" rel="noopener">🧭 Navigovat do cíle</a>
+      <button class="dbtn ok" id="dDone">🏁 Jsem v cíli</button>`;
+    const route = t.stops.length ? t.stops.map((s, i) => `${i + 1}. ${esc(s.name)}${i < t.idx ? ' ✓' : ''}`).join('<br>') : 'bez nabíjení';
+    $('dBody').innerHTML = body + `<p class="dsub" style="margin-top:16px">${route}</p>`;
+  }
+
+  function openDrive() {
+    S.trip = store.get('trip', null);
+    if (!S.trip) return;
+    $('drive').hidden = false;
+    renderDrive();
+    if (navigator.geolocation && watchId == null) {
+      watchId = navigator.geolocation.watchPosition(p => {
+        S.gps = { n: 'Moje poloha', label: 'Moje poloha', x: p.coords.longitude, y: p.coords.latitude };
+        if (!$('drive').hidden) renderDrive();
+      }, () => {}, { enableHighAccuracy: true, maximumAge: 5000 });
+    }
+    if ('wakeLock' in navigator) navigator.wakeLock.request('screen').then(l => { wakeLock = l; }).catch(() => {});
+  }
+
+  function closeDrive() {
+    $('drive').hidden = true;
+    if (watchId != null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
+    if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+    renderBanner();
+  }
+
+  function driveDone() {
+    const t = S.trip; if (!t) return;
+    if (t.idx < t.stops.length) { t.idx++; store.set('trip', t); renderDrive(); }
+    else { store.del('trip'); S.trip = null; closeDrive(); toast('Dojeto. Dobrou cestu!'); }
+  }
+
+  // ---------- Více ----------
+  const APP_ROWS = [
+    ['ČEZ AC 22 kW', 'cez', 22, 'ac'], ['PRE AC 22 kW', 'pre', 22, 'ac'],
+    ['E.ON 75 kW', 'eon', 75, 'dc'], ['E.ON 300 kW', 'eon', 300, 'dc'],
+    ['ČEZ 100 kW', 'cez', 100, 'dc'], ['ČEZ 150 kW', 'cez', 150, 'dc'],
+    ['PRE 100 kW', 'pre', 100, 'dc'], ['PRE 150 kW', 'pre', 150, 'dc'],
+    ['Orlen 150 kW', 'orlen', 150, 'dc'], ['Shell 150 kW', 'shell', 150, 'dc'],
+    ['MOL 150 kW', 'mol', 150, 'dc'], ['Ionity 350 kW', 'ionity', 350, 'dc'],
+  ];
+
+  function renderMore() {
+    const list = CFG.apps.map(a => {
+      const sub = a.id === 'pre' ? `<label class="ck" style="margin-left:26px"><input type="checkbox" id="silver" ${S.silver ? 'checked' : ''}> Odebírám elektřinu nebo plyn od PRE (Silver zdarma)</label>` : '';
+      return `<label class="ck"><input type="checkbox" data-app="${a.id}" ${S.apps[a.id] ? 'checked' : ''}> ${esc(a.name)}</label>${sub}`;
+    }).join('');
+    $('apps').innerHTML = list + `<span class="mut small">Platba kartou bez aplikace se počítá vždy.</span>`;
+    const night = $('night').checked;
+    $('appt').innerHTML = `<table><thead><tr><th>Stojan</th><th class="n">Nejlevněji</th><th>Přes</th></tr></thead><tbody>${APP_ROWS.map(([name, net, kw, mode]) => {
+      const st = mode === 'ac' ? { net, dc: 0, ac: kw, kw, src: 'known' } : { net, dc: kw, ac: 0, kw, src: 'known' };
+      const b = CORE.bestPrice(st, { ac: mode === 'ac', night, silver: S.silver, enabled: S.apps });
+      return `<tr><td>${esc(name)}</td><td class="n"><b>${b ? fmt(b[1]) : '–'}</b> Kč</td><td>${b ? esc(b[0]) : '–'}</td></tr>`;
+    }).join('')}</tbody></table><p class="mut small">Ceny za kWh s DPH, v noci podle zaškrtnutí „v noci 20–8 h“ v seznamu.</p>`;
+    renderMine();
+  }
+
+  function renderMine() {
+    const marks = Object.entries(S.marks);
+    const rowsM = marks.map(([k, m]) => `<div class="row static">
+        <span><span class="t"><i class="dot" style="background:${m.ok === '1' ? CFG.verdicts.my.color : CFG.verdicts.myno.color}"></i><span>${esc(m.name)}</span></span>
+        <span class="s">${esc(m.city || '')} ${m.dc ? m.dc + ' kW DC' : ''} · ${m.ok === '1' ? 'nabilo' : 'nenabilo'} · ${esc(m.date || '')}${m.price != null ? ' · ' + fmt(m.price) + ' Kč/kWh' : ''}</span></span>
+        <button class="del" data-del-mark="${esc(k)}">Smazat</button></div>`);
+    const rowsN = S.manualList.map((m, i) => `<div class="row static">
+        <span><span class="t"><i class="dot" style="background:${m.ok === '1' ? CFG.verdicts.my.color : CFG.verdicts.myno.color}"></i><span>${esc(m.n)}</span></span>
+        <span class="s">${m.kw} kW · ${fmt(+m.p)} Kč/kWh · ${m.ok === '1' ? 'nabilo' : 'nenabilo'} · ${esc(m.d || '')}</span></span>
+        <button class="del" data-del-man="${i}">Smazat</button></div>`);
+    $('mylist').innerHTML = (rowsM.concat(rowsN).join('')) || '<p class="mut">Zatím nic. Najdi na mapě stanici, kde ti to fungovalo, a označ ji „Nabilo“.</p>';
+  }
+
+  function renderHw() {
+    $('hw').innerHTML = CFG.hardware.map((h, i) => `<option value="${i}">${esc(h.name)}</option>`).join('');
+    const show = () => {
+      const h = CFG.hardware[+$('hw').value];
+      const lab = { ok: 'Nabije', lik: 'Pravděpodobně nabije', chk: 'Ověř štítek', no: 'Spíš nenabije', bad: 'Nenabije' }[h.v];
+      const col = CFG.verdicts[h.v] ? CFG.verdicts[h.v].color : '#888';
+      $('hwv').innerHTML = `<b style="color:${col}">${lab}</b><br>${esc(h.t)}`;
+    };
+    $('hw').onchange = show; show();
+  }
+
+  // ---------- zobrazení ----------
+  function renderAll() {
+    renderMap();
+    if (S.view === 'list') renderList();
+    if (S.view === 'more') renderMore();
+    if (S.sel && !$('sheet').hidden) {
+      const again = S.stations.find(x => x.key === S.sel.key) || S.manual.find(x => x.id === S.sel.id);
+      if (again) openSheet(again);
+    }
+    refreshRouteLayer();
+    updateInfo();
+  }
+
+  function showView(v) {
+    S.view = v;
+    for (const id of ['map', 'route', 'list', 'more']) $('v-' + id).hidden = id !== v;
+    document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.view === v));
+    if (v === 'map' && S.map) setTimeout(() => { S.map.invalidateSize(); if (S.pendingFit) fitRoute(); }, 60);
+    if (v === 'list') renderList();
+    if (v === 'more') renderMore();
+    if (v === 'route') renderBanner();
+    window.scrollTo({ top: 0 });
+  }
+
+  // ---------- události ----------
+  function wire() {
+    document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => showView(b.dataset.view));
+    document.querySelectorAll('[data-c]').forEach(b => b.onclick = () => {
+      S.compat = b.dataset.c; S.shown = 40;
+      document.querySelectorAll('[data-c]').forEach(c => c.setAttribute('aria-pressed', c === b));
+      renderMap(); if (S.view === 'list') renderList(); // seznam se počítá jen když je vidět
+    });
+    document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => {
+      S.power = b.dataset.f; S.shown = 40;
+      document.querySelectorAll('[data-f]').forEach(c => c.setAttribute('aria-pressed', c === b));
+      renderMap(); if (S.view === 'list') renderList();
+    });
+    ['from', 'to', 'night', 'srt', 'inview'].forEach(i => $(i).addEventListener('input', () => { S.shown = 40; renderList(); if (i === 'night') renderMore(); if (S.sel) openSheet(S.sel); }));
+    $('qs').addEventListener('input', () => { S.shown = 40; renderList(); });
+    $('more').onclick = () => { S.shown += 40; renderList(); };
+    $('list').addEventListener('click', e => { const b = e.target.closest('[data-id]'); if (b) openSheet(S.byId.get(b.dataset.id)); });
+
+    $('sheetBody').addEventListener('click', e => {
+      const b = e.target.closest('[data-mark]'); if (b) { markSelected(b.dataset.mark); return; }
+      if (e.target.closest('[data-send]') && S.sel && S.sel.x != null) { copyForCar({ name: nm(S.sel), addr: S.sel.addr, city: S.sel.city, x: S.sel.x, y: S.sel.y }); return; }
+      if (e.target.closest('[data-alias]') && S.sel) {
+        const v = $('aliasIn').value.trim(), key = S.sel.key;
+        if (v) S.aliases[key] = v; else delete S.aliases[key];
+        store.set('aliases', S.aliases);
+        rebuild(); renderAll();
+        const again = S.stations.find(x => x.key === key); if (again) openSheet(again);
+        toast(v ? 'Jméno uloženo' : 'Jméno smazáno');
+      }
+    });
+    $('sheetClose').onclick = closeSheet;
+    $('sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
+
+    $('locate').onclick = async () => {
+      try {
+        const g = await locate();
+        S.map.setView([g.y, g.x], 13);
+        if (S.meLayer) S.meLayer.remove();
+        S.meLayer = L.circleMarker([g.y, g.x], { radius: 8, color: '#fff', weight: 3, fillColor: '#2f6fd6', fillOpacity: 1 }).addTo(S.map);
+        toast('Poloha nalezena');
+      } catch (e) { toast('Poloha není dostupná. Povol ji v nastavení prohlížeče.'); }
+    };
+
+    // plánovač
+    $('pA').addEventListener('change', () => { S.pt.A = null; });
+    $('pB').addEventListener('change', () => { S.pt.B = null; });
+    $('pickA').onclick = () => { S.pickMode = S.pickMode === 'A' ? null : 'A'; syncPickButtons(); if (S.pickMode) { toast('Ťukni do mapy na místo startu'); showView('map'); } };
+    $('pickB').onclick = () => { S.pickMode = S.pickMode === 'B' ? null : 'B'; syncPickButtons(); if (S.pickMode) { toast('Ťukni do mapy na cíl'); showView('map'); } };
+    $('pgo').onclick = doPlan;
+    $('pclr').onclick = () => {
+      S.pt = { A: null, B: null }; savePt(); S.lastPlan = null;
+      $('pA').value = ''; $('pB').value = ''; $('pkm').value = ''; $('plres').innerHTML = '';
+      refreshRouteLayer(); updateCons();
+    };
+    $('plres').addEventListener('click', e => {
+      const bt = e.target.closest('[data-trip]'); if (bt) { startTrip(bt.dataset.trip); return; }
+      const bg = e.target.closest('[data-gpx]'); if (bg) { exportTripGpx(bg.dataset.gpx); return; }
+      const bs = e.target.closest('[data-show]'); if (bs) { setShowKind(bs.dataset.show); showView('map'); return; }
+      const b = e.target.closest('[data-stop]'); if (b) openSheet(S.byId.get(b.dataset.stop));
+    });
+    $('tripBanner').addEventListener('click', e => { if (e.target.id === 'resumeTrip') openDrive(); });
+    $('dBody').addEventListener('click', e => {
+      if (e.target.closest('#dDone')) driveDone();
+      if (e.target.closest('#dSend') && S.trip) {
+        const n = S.trip.stops[S.trip.idx] || S.trip.B;
+        copyForCar({ name: n.name || n.label || n.n, addr: n.addr, city: n.city, x: n.x, y: n.y });
+      }
+    });
+    $('dClose').onclick = closeDrive;
+    $('dCancel').onclick = () => { if (confirm('Opravdu zrušit celou cestu?')) { store.del('trip'); S.trip = null; closeDrive(); } };
+    ['soc', 'pd', 'pto', 'pres', 'pmw'].forEach(i => $(i).addEventListener('input', updateCons));
+    $('soc').value = S.soc;
+    $('pd').value = todayStr();
+    $('pt').value = '08:00';
+    $('pto').value = String(S.set.chargeTo);
+    $('pres').value = String(S.set.reserve);
+    $('pA').value = S.pt.A ? S.pt.A.label : '';
+    $('pB').value = S.pt.B ? S.pt.B.label : '';
+    updateCons();
+
+    // Více – aplikace
+    $('apps').addEventListener('change', e => {
+      const t = e.target;
+      if (t.dataset.app) S.apps[t.dataset.app] = t.checked;
+      if (t.id === 'silver') S.silver = t.checked;
+      saveApps(); renderMore(); renderMap(); if (S.view === 'list') renderList();
+    });
+    // Více – stojany
+    renderHw();
+    $('mf').addEventListener('submit', e => {
+      e.preventDefault();
+      const n = $('m_n').value.trim(); if (!n) return;
+      S.manualList.push({ n, kw: +$('m_kw').value || 0, p: +$('m_p').value || 0, ok: $('m_ok').value, d: new Date().toLocaleDateString('cs-CZ') });
+      store.set('manualList', S.manualList); $('m_n').value = '';
+      rebuild(); renderMore(); renderList(); toast('Uloženo');
+    });
+    $('gpxMine').onclick = exportMarksGpx;
+    $('mylist').addEventListener('click', e => {
+      const bm = e.target.closest('[data-del-mark]');
+      if (bm) { delete S.marks[bm.dataset.delMark]; saveMarks(); rebuild(); renderAll(); renderMore(); return; }
+      const bn = e.target.closest('[data-del-man]');
+      if (bn) { S.manualList.splice(+bn.dataset.delMan, 1); store.set('manualList', S.manualList); rebuild(); renderAll(); renderMore(); }
+    });
+
+    // Nastavení
+    $('setTo').value = String(S.set.chargeTo);
+    $('setRes').value = String(S.set.reserve);
+    $('setMin').value = String(S.set.minArr);
+    $('setTo').onchange = e => { S.set.chargeTo = +e.target.value; store.set('chargeTo', S.set.chargeTo); $('pto').value = e.target.value; };
+    $('setRes').onchange = e => { S.set.reserve = +e.target.value; store.set('reserve', S.set.reserve); $('pres').value = e.target.value; updateCons(); };
+    $('setMin').onchange = e => { S.set.minArr = +e.target.value || 7; store.set('minArr', S.set.minArr); };
+    $('pto').onchange = e => { S.set.chargeTo = +e.target.value; store.set('chargeTo', S.set.chargeTo); $('setTo').value = e.target.value; };
+    $('pres').onchange = e => { S.set.reserve = +e.target.value; store.set('reserve', S.set.reserve); $('setRes').value = e.target.value; updateCons(); };
+
+    // Data: import XLSX z MPO
+    $('file').addEventListener('change', async e => {
+      const f = e.target.files[0]; e.target.value = '';
+      if (!f) return;
+      toast('Zpracovávám soubor…');
+      try {
+        if (!window.XLSX) throw new Error('knihovna XLSX se nenačetla');
+        const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
+        const aoa = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: null });
+        const m = CORE.parseMpo(aoa);
+        if (!m.rows.length) throw new Error('nenašel jsem žádné stanice');
+        if (!store.set('mpo', m)) return;
+        S.rows = m.rows; S.dataAt = m.at; S.ownData = true;
+        rebuild(); renderAll(); toast(`Načteno ${m.rows.length} stanic`);
+      } catch (err) { toast('Soubor se nepodařilo přečíst: ' + err.message); }
+    });
+    $('resetData').onclick = async () => {
+      store.del('mpo');
+      try { await loadBase(); rebuild(); renderAll(); toast('Vrácena vestavěná data'); } catch (e) { toast('Vestavěná data se nenačetla.'); }
+    };
+
+    // Záloha
+    $('exp').onclick = () => {
+      const data = { typ: 'c10-zaloha', verze: 1, ulozeno: new Date().toISOString(), marks: S.marks, manualList: S.manualList, apps: S.apps, silver: S.silver, set: S.set, soc: S.soc, pt: S.pt };
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `c10-zaloha-${todayStr()}.json`;
+      document.body.appendChild(a); a.click(); a.remove();
+    };
+    $('impb').addEventListener('change', async e => {
+      const f = e.target.files[0]; e.target.value = '';
+      if (!f) return;
+      try {
+        const j = JSON.parse(await f.text());
+        if (j.typ !== 'c10-zaloha') throw new Error('není to záloha z této aplikace');
+        S.marks = j.marks || {}; S.manualList = j.manualList || []; S.apps = Object.assign({}, defaultApps, j.apps || {});
+        S.silver = !!j.silver; S.set = Object.assign(S.set, j.set || {}); S.soc = j.soc || S.soc; S.pt = j.pt || S.pt;
+        saveMarks(); store.set('manualList', S.manualList); saveApps(); store.set('chargeTo', S.set.chargeTo); store.set('reserve', S.set.reserve); store.set('minArr', S.set.minArr); savePt();
+        rebuild(); renderAll(); toast('Záloha obnovena'); location.reload();
+      } catch (err) { toast('Zálohu se nepodařilo obnovit: ' + err.message); }
+    });
+  }
+
+  function fillTowns() {
+    $('towns').innerHTML = CFG.towns.map(t => `<option value="${esc(t[0])}">`).join('');
+  }
+
+  async function init() {
+    initMap();
+    wire();
+    fillTowns();
+    try { await loadBase(); } catch (e) {
+      S.rows = []; S.dataAt = '';
+      toast('Data stanic se nenačetla. Zkontroluj připojení nebo nahraj XLSX v Více.');
+    }
+    rebuild();
+    renderAll();
+    updateInfo();
+    renderBanner();
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+
+  init();
+})();
