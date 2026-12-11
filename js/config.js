@@ -189,6 +189,7 @@
 
     // Stanice, které ověřil uživatel nebo test (nejvyšší priorita). Párují se s registrem podle sítě a blízkosti.
     knownStations: [
+      { name: 'PRE OMV Jihlava (Znojemská)', city: 'Jihlava', x: 15.5932, y: 49.3857, kw: 150, hw: 'Alpitronic Hypercharger (upgrade 75→150 kW)', v: 'ok', op: 'PRE', note: 'Tvoje zkušenost: na OMV u Jihlavy nabíjel. Aplikace PRE ukazuje 150 kW.' },
       { name: 'PRE hub Novovysočanská', city: 'Praha 9', x: 14.5, y: 50.1, kw: 400, hw: 'Alpitronic HYC400', v: 'ok', op: 'PRE', note: 'Test fDrive.cz s C10 800V: až 190 kW.' },
       { name: 'ČEZ OC Letňany', city: 'Praha 9', x: 14.51, y: 50.13, kw: 150, hw: 'Ultrarychlá 150 kW', v: 'lik', op: 'ČEZ' },
       { name: 'Ionity Nupaky (Shell, D1/D0)', city: 'Nupaky', x: 14.6, y: 49.99, kw: 350, hw: 'Ionity (do 920–1000 V)', v: 'ok', op: 'IONITY' },
