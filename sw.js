@@ -1,6 +1,6 @@
 // Service worker: aplikace funguje i bez signálu (uloží se ji celou, včetně dat stanic).
 // Při každé změně souborů zvyš číslo verze, jinak se telefonu nemusí načíst nová verze.
-const VERSION = 'c10-v29';
+const VERSION = 'c10-v30';
 const SHELL = [
   './', './index.html', './manifest.webmanifest',
   './css/style.css', './js/config.js', './js/core.js', './js/app.js',

@@ -233,7 +233,8 @@ input, select { border-radius: 12px; }
 .btn.m:active { transform: scale(0.98); }
 .btn { border-radius: 999px; }
 .round { border-color: rgba(63, 208, 138, 0.25); }
-.via-row .mv { min-width: 40px; min-height: 44px; padding: 0; border-radius: 12px; font-size: 14px; }
-.via-row .mv:disabled { opacity: 0.3; }
-.via-row .mv, .via-row .del { background: var(--card); border: 1px solid var(--line); color: var(--ink); }
-.via-row .mv:not(:disabled) { color: var(--accent); }
+.via-row .del { background: var(--card); border: 1px solid var(--line); color: var(--ink); }
+
+.grip { display: flex; align-items: center; justify-content: center; min-width: 34px; min-height: 44px; color: var(--mut); font-size: 20px; cursor: grab; touch-action: none; user-select: none; }
+.via-row.dragging { position: relative; z-index: 5; opacity: 0.95; box-shadow: 0 8px 24px rgba(0,0,0,.45); border-radius: 12px; transition: none; }
+.via-row { transition: transform .15s ease; }

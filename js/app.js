@@ -464,15 +464,49 @@
     const box = $('vias');
     box.innerHTML = S.vias.map((v, i) => `
       <div class="via-row">
-        <button class="mv" type="button" data-vup="${i}" aria-label="Posunout výš" ${i === 0 ? 'disabled' : ''}>▲</button>
-        <button class="mv" type="button" data-vdn="${i}" aria-label="Posunout níž" ${i === S.vias.length - 1 ? 'disabled' : ''}>▼</button>
+        <span class="grip" data-grip="${i}" aria-label="Přetáhni pro změnu pořadí" title="Přetáhni">⠿</span>
         <input list="towns" data-vi="${i}" value="${esc(v)}" placeholder="Obec, např. Havlíčkův Brod" autocomplete="off">
         <button class="del" type="button" data-vdel="${i}" aria-label="Odebrat zastávku">✕</button></div>`).join('');
     box.querySelectorAll('[data-vi]').forEach(inp => inp.addEventListener('change', () => { S.vias[+inp.dataset.vi] = inp.value.trim(); store.set('vias', S.vias); }));
     box.querySelectorAll('[data-vdel]').forEach(btn => btn.onclick = () => { syncVias(); S.vias.splice(+btn.dataset.vdel, 1); store.set('vias', S.vias); renderVias(); });
-    const move = (i, d) => { syncVias(); const j = i + d; if (j < 0 || j >= S.vias.length) return; [S.vias[i], S.vias[j]] = [S.vias[j], S.vias[i]]; store.set('vias', S.vias); renderVias(); };
-    box.querySelectorAll('[data-vup]').forEach(btn => btn.onclick = () => move(+btn.dataset.vup, -1));
-    box.querySelectorAll('[data-vdn]').forEach(btn => btn.onclick = () => move(+btn.dataset.vdn, 1));
+    box.querySelectorAll('[data-grip]').forEach(g => g.addEventListener('pointerdown', e => startViaDrag(e, +g.dataset.grip)));
+  }
+  // přetažení zastávky prstem/myší: řádek jde za ukazatelem, ostatní se odsunou
+  function startViaDrag(e, i) {
+    e.preventDefault();
+    syncVias();
+    const rows = [...$('vias').querySelectorAll('.via-row')];
+    const row = rows[i];
+    const step = row.getBoundingClientRect().height + 6; // výška řádku + mezera
+    const startY = e.clientY;
+    let target = i;
+    row.classList.add('dragging');
+    const move = ev => {
+      const dy = ev.clientY - startY;
+      row.style.transform = `translateY(${dy}px)`;
+      const t = Math.max(0, Math.min(S.vias.length - 1, i + Math.round(dy / step)));
+      if (t === target) return;
+      target = t;
+      rows.forEach((r, k) => {
+        if (k === i) return;
+        let off = 0;
+        if (i < t && k > i && k <= t) off = -step;
+        if (i > t && k < i && k >= t) off = step;
+        r.style.transform = off ? `translateY(${off}px)` : '';
+      });
+    };
+    const up = () => {
+      // zruš zaměření pole ještě před přeskládáním, aby se 'change' nevyvolal se starým číslem řádku
+      if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      if (target !== i) { const [x] = S.vias.splice(i, 1); S.vias.splice(target, 0, x); store.set('vias', S.vias); }
+      renderVias();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
   }
   // přečte, co je napsané v polích, než se pořadí přeskládá
   function syncVias() {
