@@ -28,7 +28,7 @@ Změněné hodnoty zapiš do `config.js` a do řádku `priceValidity` nahoře (d
 ## 4. Nasazení
 1. `node --test tests/core.test.js` (musí projít 13 testů).
 2. V `sw.js` zvedni verzi (`c10-vNN`), aby se telefony aktualizovaly.
-3. `python3 scripts/…` nic dalšího není potřeba, jen `git commit` a `git push`.
+3. Změny ulož přes `git commit` a `git push` na větev main.
 4. Ověř na https://vrtalales.github.io/Nab-jen-C10/ (počkej 2–3 minuty na nasazení).
 
 ## Kontrolní seznam
