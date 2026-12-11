@@ -218,3 +218,6 @@ table td, table th { border-bottom: 1px solid var(--line); }
 .lunchlist li { background: var(--card); }
 .stopm, .abm { border: 2px solid var(--bg); }
 .pinm { border: 2px solid var(--bg); box-shadow: 0 0 0 1px rgba(0,0,0,.5); }
+
+.reach.ok { border-color: var(--accent); }
+.reach.warn { border-color: #e0a040; }

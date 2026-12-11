@@ -994,6 +994,34 @@
     renderSocMem();
     $('saveSoc').onclick = saveSocMem;
     $('cSave').onclick = saveCalib;
+    $('pnow').onclick = async () => {
+      if (!S.pt.B && !$('pB').value.trim()) { toast('Nejdřív zadej cíl'); return; }
+      const v = prompt('Kolik % baterie máš teď?', $('soc').value);
+      if (v === null) return;
+      const pct = Math.max(0, Math.min(100, Math.round(+v)));
+      if (!(pct >= 0)) { toast('Zadej číslo, např. 45'); return; }
+      $('soc').value = pct; $('socv').textContent = pct + ' %';
+      try { const A = await locate(); setPoint('A', A); }
+      catch (e) { toast('Poloha není dostupná, počítám ze startu v poli Odkud'); }
+      const now = new Date();
+      $('pd').value = todayStr();
+      $('pt').value = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+      saveSocMem();
+      await doPlan();
+      const B = S.pt.B, A2 = S.pt.A;
+      if (A2 && B) {
+        const c = activeBase() || (CORE.isWinter(new Date()) ? CFG.consumption.winter : CFG.consumption.summer);
+        const roadKm = (+$('pkm').value || CORE.km(A2, B) * CFG.route.fallbackRoadFactor);
+        const needKwh = roadKm * c / 100;
+        const availKwh = pct / 100 * CFG.car.batteryKwh;
+        const resKwh = (+$('pres').value) / 100 * CFG.car.batteryKwh;
+        const spare = availKwh - resKwh - needKwh;
+        const msg = spare >= 0
+          ? `<b>Dojedeš bez nabíjení.</b> Do cíle cca ${Math.round(roadKm)} km, na cíli zbyde cca ${Math.round(spare / (c / 100))} km dojezdu nad rezervu.`
+          : `<b>Bez nabíjení nedojedeš.</b> Do cíle cca ${Math.round(roadKm)} km, chybí cca ${fmt(-spare, 1)} kWh nad rezervu. Nabij na cestě (plán níže).`;
+        $('plres').insertAdjacentHTML('afterbegin', `<div class="card reach ${spare >= 0 ? 'ok' : 'warn'}">${msg}</div>`);
+      }
+    };
     $('plunch').onchange = () => { if (S.lastCmp) { $('plres').innerHTML = renderCompare(); if ($('plunch').checked) fillLunch(S.lastCmp); } };
     $('plunchT').onchange = () => { if (S.lastCmp && $('plunch').checked) fillLunch(S.lastCmp); };
     attachSuggest('pA');
