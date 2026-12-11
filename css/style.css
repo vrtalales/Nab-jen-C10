@@ -258,3 +258,33 @@ input, select { border-radius: 12px; }
 /* ---- zpětná vazba ---- */
 .fb { margin-top: 18px; }
 .fb textarea { width: 100%; border-radius: 12px; background: var(--card); color: var(--ink); border: 1px solid var(--line); padding: 10px; font: inherit; }
+
+/* ===== SVĚTLÝ MOTIV (v4) – inspirace Tesla / Leapmotor: bílé karty, jemné stíny, zelený akcent ===== */
+:root {
+  --bg: #f2f5f3; --land: #ffffff; --ink: #15201a; --mut: #5d6e65; --line: #dfe7e2;
+  --accent: #0fa366; --card: #ffffff; --ok: #0fa366; --accent-ink: #ffffff;
+  color-scheme: light;
+}
+body { background: var(--bg); }
+h1 { color: var(--ink); border-left-color: var(--accent); }
+.top { background: #ffffff; color: var(--ink); border-bottom: 1px solid var(--line); box-shadow: 0 1px 0 rgba(0,0,0,.02); }
+.top .sub { color: var(--mut); }
+.card {
+  background: #ffffff; border: 1px solid var(--line); border-radius: 20px;
+  box-shadow: 0 6px 20px rgba(20, 40, 30, 0.06);
+}
+.warn { color: #b87500; }
+.no { color: #d64545; }
+.reach.ok { border-color: var(--accent); }
+.reach.warn { border-color: #e0a040; }
+.dcancel { border-color: #d64545; color: #d64545; }
+.btn.m { background: var(--accent); color: #ffffff; box-shadow: 0 6px 16px rgba(15, 163, 102, 0.25); }
+.stop.mid .dot { background: #b9c9c0; }
+.stop.end .dot { background: #e5484d; }
+.card input, .card select, .via-row input, input, select, textarea {
+  background: #f6f9f7; color: var(--ink); border: 1px solid var(--line);
+}
+.via-row .del, .via-row .grip { background: transparent; }
+.tabs { background: rgba(255,255,255,.96); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.tabs button { color: var(--mut); }
+.tabs button.active { color: var(--accent); }
