@@ -710,11 +710,12 @@
 
   // odkaz do Google Map: start, všechny nabíjecí zastávky v pořadí, cíl
   function gmapsUrl(plan, L) {
-    const pt = p => `${(+p.y).toFixed(5)},${(+p.x).toFixed(5)}`;
-    const wp = plan.stops.map(t => pt(t.s));
-    const q = new URLSearchParams({ api: '1', origin: pt(L.A), destination: pt(L.B), travelmode: 'driving' });
-    if (wp.length) q.set('waypoints', wp.join('|'));
-    return 'https://www.google.com/maps/dir/?' + q.toString();
+    return gmapsPath([L.A, ...plan.stops.map(t => t.s), L.B]);
+  }
+  // Google Maps: body na trase oddělené lomítky (prázdný první bod = aktuální poloha)
+  function gmapsPath(points) {
+    const seg = p => (typeof p === 'string' ? p : `${(+p.y).toFixed(5)},${(+p.x).toFixed(5)}`);
+    return 'https://www.google.com/maps/dir/' + points.map(seg).join('/') + '/';
   }
 
   function planCard(plan, kind, L) {
@@ -969,11 +970,8 @@
     const dist = S.gps ? Math.round(CORE.km(S.gps, dest)) : null;
     const gps = S.gps ? `GPS: ${dist} km vzdušnou čarou${next ? ' ke stanici' : ' do cíle'}` : 'GPS: čekám na polohu (povol ji v prohlížeči)';
     // celá zbývající trasa: zastávky od teď až do cíle (start = tvoje poloha)
-    const pt = p => `${(+p.y).toFixed(5)},${(+p.x).toFixed(5)}`;
     const restStops = t.stops.slice(t.idx);
-    const navQ = new URLSearchParams({ api: '1', destination: pt(t.B), travelmode: 'driving' });
-    if (restStops.length) navQ.set('waypoints', restStops.map(pt).join('|'));
-    const nav = 'https://www.google.com/maps/dir/?' + navQ.toString();
+    const nav = gmapsPath([S.gps || '', ...restStops, t.B]);
     const body = next ? `
       <div class="dcard">
         <div class="dlabel">Další zastávka ${t.idx + 1} z ${t.stops.length}</div>
