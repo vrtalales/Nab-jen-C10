@@ -724,6 +724,7 @@
     return `<div class="card">
       <p class="kind">${label}</p>
       <p class="bigline"><b>${fmt(Math.round(plan.totalCost))} Kč</b> za nabíjení · <b>${dur(total)}</b> celkem</p>
+      <p class="pstats"><span><b>${Math.round(plan.km)}</b> km</span><span><b>${plan.stops.length}</b> ${plan.stops.length === 1 ? 'nabíjecí zastávka' : plan.stops.length < 5 && plan.stops.length ? 'nabíjecí zastávky' : 'nabíjecích zastávek'}</span><span>nabíjení <b>${dur(plan.totalMin)}</b></span></p>
       <p class="mut small">${plan.stops.length} ${plan.stops.length === 1 ? 'zastávka' : plan.stops.length < 5 && plan.stops.length ? 'zastávky' : 'zastávek'} · dojedeš cca ${hm(arrive)} s ${Math.round(plan.finish)} %${plan.unknownPrice ? ' · některá cena neznámá' : ''}</p>
       ${plan.fail ? `<p class="no">${esc(plan.fail)}</p>` : ''}
       <ol class="tl">${stopsHtml || '<li data-n="✓">Dojedeš bez nabíjení.</li>'}</ol>
