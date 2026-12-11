@@ -728,6 +728,7 @@
       <p class="mut small">${plan.stops.length} ${plan.stops.length === 1 ? 'zastávka' : plan.stops.length < 5 && plan.stops.length ? 'zastávky' : 'zastávek'} · dojedeš cca ${hm(arrive)} s ${Math.round(plan.finish)} %${plan.unknownPrice ? ' · některá cena neznámá' : ''}</p>
       ${plan.fail ? `<p class="no">${esc(plan.fail)}</p>` : ''}
       <ol class="tl">${stopsHtml || '<li data-n="✓">Dojedeš bez nabíjení.</li>'}</ol>
+      <button class="btn o" type="button" data-cpyroute="${kind}">📋 Zkopírovat trasu pro auto</button>
       <div class="acts">
         <button class="btn m" data-trip="${kind}">Jedu tudy</button>
         <button class="btn o" data-show="${kind}">Na mapě</button>
@@ -850,6 +851,25 @@
       <div class="pair">${planCard(c.cheap, 'cheap', L)}${planCard(c.mid, 'mid', L)}${planCard(c.fast, 'fast', L)}</div>
       ${$('plunch') && $('plunch').checked ? '<div id="lunchBox"><p class="mut small">Hledám restaurace u nabíječek…</p></div>' : ''}
       <p class="mut small">Čas = jízda + nabíjení + objížďky. Ceny a časy jsou odhad.</p>`;
+  }
+
+  // Seznam zastávek v pořadí jízdy (pro ruční zadání do navigace v autě)
+  async function copyRoute(kind) {
+    const L = S.lastCmp; if (!L) return;
+    const plan = L.cmp[kind];
+    const line = (n, label, x, y) => `${n}. ${label}: ${(+y).toFixed(5)}, ${(+x).toFixed(5)}`;
+    const rows = plan.stops.map((t, i) => {
+      const where = [t.s.addr, t.s.city].filter(Boolean).join(', ');
+      return line(i + 1, nm(t.s) + (where ? ' (' + where + ')' : ''), t.s.x, t.s.y);
+    });
+    rows.push(line(plan.stops.length + 1, 'Cíl ' + (L.B.label || L.B.n), L.B.x, L.B.y));
+    const text = rows.join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(`Zkopírováno ${rows.length} bodů. Zadávej je v autě postupně v tomto pořadí.`);
+    } catch (e) {
+      toast('Schránka není dostupná. Text: ' + text.slice(0, 120));
+    }
   }
 
   // Pošli do auta: do schránky jdou jen souřadnice (v aplikaci Leapmotor fungují lépe než název)
@@ -1129,6 +1149,7 @@
     };
     $('plres').addEventListener('click', e => {
       const bt = e.target.closest('[data-trip]'); if (bt) { startTrip(bt.dataset.trip); return; }
+      const cr = e.target.closest('[data-cpyroute]'); if (cr) { copyRoute(cr.dataset.cpyroute); return; }
       const bg = e.target.closest('[data-gpx]'); if (bg) { exportTripGpx(bg.dataset.gpx); return; }
       const bs = e.target.closest('[data-show]'); if (bs) { setShowKind(bs.dataset.show); showView('map'); return; }
       const b = e.target.closest('[data-stop]'); if (b) openSheet(S.byId.get(b.dataset.stop));
