@@ -91,3 +91,20 @@ Aplikace sama přes hlasový příkaz nic neovládá. Ideální je připravit tr
 1. V aplikaci ukaž stanici (detail nebo obrazovka pro řidiče) a ťukni na **📋 Zkopírovat cíl pro Leapmotor**.
 2. Otevři v telefonu aplikaci Leapmotor a do hledání vlož souřadnice ze schránky (např. `49.53664, 15.33402`). Souřadnice fungují lépe než název.
 3. Vyber výsledek a ťukni na **Odeslat do vozidla**. Ověř na displeji vozu, že se cíl objevil.
+
+## Restaurace a kavárny u nabíječek
+
+Aplikace umí ukázat, co je u nabíječky (do 300 m): restauraci, kavárnu nebo rychlé občerstvení. Data jsou z OpenStreetMap a ukládají se do souboru `data/food.json`.
+
+**Jak je nahrát (jednou, a pak třeba jednou za měsíc):**
+1. Na počítači otevři složku projektu a v příkazové řádce spusť:
+   `python3 scripts/food_to_json.py`
+2. Počkej několik minut, dokud skript nenapíše, kolik míst uložil.
+3. Soubor `data/food.json` nahraj do repozitáře (commit a push), nebo ho dej do složky s aplikací.
+
+**Co aplikace s tím dělá:**
+- V seznamu můžeš řadit podle **nejnižšího výkonu** nebo podle **nejvíc jídla v okolí**.
+- V detailu stanice vidíš, co je do 300 m, včetně názvu a vzdálenosti.
+- U oběda (zaškrtni „zastávka na oběd“) se nabízejí DC stanice od 50 kW, u kterých je jídlo nejblíž.
+
+**Co to neumí:** otevírací doby a aktuální stav restaurací. Před zastávkou to ověř na mapě.

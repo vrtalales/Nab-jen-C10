@@ -44,6 +44,7 @@
     vias: store.get('vias', []),
     calib: store.get('calib', null),
     compat: 'yes', power: 'all', shown: 40,
+    foodIdx: null, foodAt: '',
     sel: null, pickMode: null, map: null, cluster: null, routeLayer: null, meLayer: null,
     lastPlan: null, routeCache: {}, gps: null,
   };
@@ -204,7 +205,10 @@
       s._p = CORE.bestPrice(s, ctxFor(s));
       s._k = origin && s.x != null ? Math.round(CORE.km(origin, s)) : null;
     }
-    if ($('srt').value === 'd' && origin) L_.sort((a, b) => (a._k ?? 1e9) - (b._k ?? 1e9));
+    const srt = $('srt').value;
+    if (srt === 'd' && origin) L_.sort((a, b) => (a._k ?? 1e9) - (b._k ?? 1e9));
+    else if (srt === 'k') L_.sort((a, b) => (a.dc || a.ac || a.kw || 0) - (b.dc || b.ac || b.kw || 0));
+    else if (srt === 'j') { for (const s of L_) s._f = (foodAt(s) || []).length; L_.sort((a, b) => (b._f - a._f) || ((a._p ? a._p[1] : 99) - (b._p ? b._p[1] : 99))); }
     else L_.sort((a, b) => ((a._p ? a._p[1] : 99) - (b._p ? b._p[1] : 99)) || b.dc - a.dc);
     $('lh').textContent = bounds ? 'Stanice ve výřezu mapy' : 'Nejlevnější stanice';
     $('list').innerHTML = L_.slice(0, S.shown).map(s => {
@@ -213,9 +217,11 @@
       const kwTxt = s.dc ? `${s.dc} kW DC` : (s.ac ? `${s.ac} kW AC` : `${s.kw} kW`);
       const cable = (!s.dc && s.acCable === 'zasuvka') ? ' · <b>🔌 vlastní kabel</b>' : '';
       const dist = s._k != null ? ` · <b>${s._k} km</b>` : '';
+      const fl = foodAt(s);
+      const foodTxt = fl ? ` · 🍽 ${fl.length} do 300 m` : '';
       return `<button class="row" data-id="${s.id}">
         <span><span class="t"><i class="dot" style="background:${dotCol}"></i><span>${esc(nm(s))}</span></span>
-        <span class="s">${esc([s.addr, s.city].filter(Boolean).join(', '))} · ${kwTxt}${cable}${dist}</span></span>
+        <span class="s">${esc([s.addr, s.city].filter(Boolean).join(', '))} · ${kwTxt}${cable}${dist}${foodTxt}</span></span>
         <span class="p">${p ? fmt(Math.round(p[1] * K)) + ' Kč' : '?'}<small>${p ? fmt(p[1]) + ' Kč/kWh · ' + esc(p[0]) : 'cena neznámá'}</small></span>
       </button>`;
     }).join('') || '<p class="mut">Nic nenalezeno. Zkus jiné filtry nebo vypni „jen ve výřezu mapy“.</p>';
@@ -223,6 +229,17 @@
   }
 
   // ---------- detail (spodní karta) ----------
+  // Co je v okolí stanice (do 300 m) – z data/food.json
+  function foodHtml(s) {
+    if (s.x == null) return '';
+    const fl = foodAt(s);
+    if (fl === null) return '<div class="verdict small">Seznam restaurací ještě není nahraný (spusť scripts/food_to_json.py).</div>';
+    if (!fl.length) return '<div class="verdict small">V okolí do 300 m nic z jídla není podle OpenStreetMap.</div>';
+    const kindCz = k => ({ restaurant: 'restaurace', cafe: 'kavárna', fast_food: 'rychlé občerstvení' })[k] || k;
+    const rows = fl.slice(0, 8).map(f => `<li>${esc(f.name || '(bez názvu)')} <span class="mut">· ${kindCz(f.kind)} · ${f.m} m</span></li>`).join('');
+    return `<div class="verdict"><b>V okolí do 300 m (${fl.length}):</b><ul class="lunchlist">${rows}</ul></div>`;
+  }
+
   function openSheet(s) {
     if (!s) return;
     S.sel = s;
@@ -262,6 +279,7 @@
         <button class="btn o" data-mark="0">Nenabilo</button>
         ${mark ? '<button class="btn o" data-mark="x">Zrušit moje označení</button>' : ''}
       </div>` : ''}
+      ${foodHtml(s)}
       <p class="mut small">Ceny a stav jsou odhad. Cenu vždy potvrdí aplikace provozovatele.</p>`;
     $('sheet').hidden = false;
   }
@@ -593,20 +611,33 @@
     return { lunch, at: seg.a };
   }
 
-  // Restaurace, kavárny a rychlé občerstvení v okolí; výsledek se ukládá do prohlížeče
-  async function foodNear(at) {
-    const key = at.y.toFixed(2) + ',' + at.x.toFixed(2);
-    const cache = store.get('food', {});
-    if (cache[key]) return cache[key];
-    const q = `[out:json][timeout:25];(node["amenity"~"^(restaurant|cafe|fast_food)$"](around:8000,${at.y},${at.x}););out body 500;`;
-    const r = await fetch('https://overpass-api.de/api/interpreter', {
-      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(q) });
-    if (!r.ok) throw new Error('overpass ' + r.status);
-    const j = await r.json();
-    const list = (j.elements || []).map(e => ({ x: e.lon, y: e.lat }));
-    cache[key] = list;
-    store.set('food', cache);
-    return list;
+  // ---------- jídlo v okolí stanic (data/food.json, stahuje scripts/food_to_json.py) ----------
+  const FOOD_CELL = 0.005; // stupně, zhruba 400–550 m
+  function buildFoodIndex(rows) {
+    const idx = new Map();
+    for (const r of rows) {
+      const k = Math.floor(r[1] / FOOD_CELL) + ',' + Math.floor(r[0] / FOOD_CELL);
+      if (!idx.has(k)) idx.set(k, []);
+      idx.get(k).push(r);
+    }
+    return idx;
+  }
+  async function loadFood() {
+    if (window.__C10_FOOD__) return window.__C10_FOOD__;
+    try { const r = await fetch('data/food.json'); if (!r.ok) return null; return await r.json(); } catch (e) { return null; }
+  }
+  // Místa do FOOD_RADIUS_M od bodu, nejbližší první (null = seznam není nahraný)
+  function foodAt(pt) {
+    if (!S.foodIdx || pt == null || pt.x == null) return null;
+    const cy = Math.floor(pt.y / FOOD_CELL), cx = Math.floor(pt.x / FOOD_CELL);
+    const out = [];
+    for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+      for (const r of S.foodIdx.get((cy + dy) + ',' + (cx + dx)) || []) {
+        const m = CORE.km(pt, { x: r[0], y: r[1] }) * 1000;
+        if (m <= FOOD_RADIUS_M) out.push({ name: r[2], kind: r[3], m: Math.round(m) });
+      }
+    }
+    return out.sort((x, y) => x.m - y.m);
   }
 
   // Doplní seznam tipů do bloku #lunchBox (načítá se, protože restaurace jdou z internetu)
@@ -622,11 +653,10 @@
       .sort((x, y) => x.d - y.d)
       .slice(0, 12);
     if (!cands.length) { box.innerHTML = '<p class="warn">Na trase kolem oběda nemám DC stanici od 50 kW do 30 km. Zkus jiný čas odjezdu.</p>'; return; }
-    let food = null, note = '';
-    try { food = await foodNear(pt.at); } catch (e) { note = 'Restaurace se nepodařilo načíst (OpenStreetMap). Zkontroluj je na mapě.'; }
+    const note = S.foodIdx ? '' : 'Seznam restaurací ještě není nahraný (spusť scripts/food_to_json.py).';
     const rows = cands.map(o => {
-      let dm = Infinity;
-      if (food) for (const f of food) dm = Math.min(dm, CORE.km(o.s, f) * 1000);
+      const near = foodAt(o.s);
+      const dm = near ? (near.length ? near[0].m : 1e9) : Infinity;
       const bp = CORE.bestPrice(o.s, ctxFor(o.s));
       return { ...o, dm, bp };
     });
@@ -1046,6 +1076,9 @@
     initMap();
     wire();
     fillTowns();
+    const fd = await loadFood();
+    S.foodIdx = fd && fd.rows ? buildFoodIndex(fd.rows) : null;
+    S.foodAt = fd ? fd.at : '';
     try { await loadBase(); } catch (e) {
       S.rows = []; S.dataAt = '';
       toast('Data stanic se nenačetla. Zkontroluj připojení nebo nahraj XLSX v Více.');
