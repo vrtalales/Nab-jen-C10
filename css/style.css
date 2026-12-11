@@ -142,3 +142,9 @@ td.n, th.n { text-align: right; white-space: nowrap; }
 .via-row { display: flex; gap: 6px; margin-top: 6px; }
 .via-row input { flex: 1; }
 .via-row .del { min-width: 44px; min-height: 44px; }
+
+/* našeptávač adres */
+.sugg { display: grid; gap: 0; background: var(--card); border: 1.5px solid var(--line); border-radius: 8px; margin-top: 4px; max-height: 240px; overflow-y: auto; }
+.sugg[hidden] { display: none; }
+.sug { text-align: left; min-height: 44px; padding: 8px 10px; background: transparent; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 30%, transparent); color: var(--ink); font-size: 15px; cursor: pointer; overflow-wrap: anywhere; }
+.sug:last-child { border-bottom: 0; }

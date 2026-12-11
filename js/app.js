@@ -374,6 +374,41 @@
     return segs;
   }
 
+  // ---------- našeptávač adres (pole Odkud a Kam) ----------
+  function attachSuggest(id) {
+    const inp = $(id), which = id === 'pA' ? 'A' : 'B';
+    const box = document.createElement('div');
+    box.className = 'sugg';
+    box.hidden = true;
+    inp.parentElement.after(box);
+    // mousedown nesmí vzít fokus z pole dřív, než se stihne ťuknutí na návrh
+    box.addEventListener('mousedown', e => e.preventDefault());
+    let timer = null, seq = 0;
+    inp.addEventListener('input', () => {
+      clearTimeout(timer);
+      const q = inp.value.trim();
+      if (q.length < 3) { box.hidden = true; return; }
+      timer = setTimeout(async () => {
+        const mine = ++seq;
+        try {
+          const r = await fetch(`${CFG.route.nominatimUrl}?format=json&countrycodes=cz&limit=5&q=${encodeURIComponent(q)}`, { headers: { 'Accept-Language': 'cs' } });
+          const arr = await r.json();
+          if (mine !== seq) return;
+          if (!arr.length) { box.hidden = true; return; }
+          box.innerHTML = arr.map((x, i) => `<button type="button" class="sug" data-i="${i}">${esc(x.display_name)}</button>`).join('');
+          box.hidden = false;
+          box.querySelectorAll('.sug').forEach(btn => btn.onclick = () => {
+            const x = arr[+btn.dataset.i];
+            const parts = x.display_name.split(',').map(s => s.trim());
+            setPoint(which, { n: parts.slice(0, 2).join(', '), x: +x.lon, y: +x.lat });
+            box.hidden = true;
+          });
+        } catch (e) { box.hidden = true; }
+      }, 700);
+    });
+    inp.addEventListener('blur', () => setTimeout(() => { box.hidden = true; }, 200));
+  }
+
   // ---------- dnešní spotřeba (kalibrace) ----------
   const CALIB_DAYS = 3;
   function activeBase() {
@@ -828,6 +863,8 @@
     renderSocMem();
     $('saveSoc').onclick = saveSocMem;
     $('cSave').onclick = saveCalib;
+    attachSuggest('pA');
+    attachSuggest('pB');
     $('cClear').onclick = clearCalib;
     renderCalib();
     $('pd').value = todayStr();
