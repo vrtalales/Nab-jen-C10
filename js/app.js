@@ -247,6 +247,14 @@
 
   // ---------- detail (spodní karta) ----------
   // Co je v okolí stanice (do 300 m) – z data/food.json
+  // krátký štítek v plánu: kolik jídla je do 300 m a dvě nejbližší místa
+  function foodChip(s) {
+    if (s.x == null || !S.foodIdx) return '';
+    const fl = foodAt(s);
+    if (!fl || !fl.length) return '<span class="fchip none">🍽 nic do 300 m</span>';
+    const names = fl.filter(f => f.name).slice(0, 2).map(f => esc(f.name)).join(', ');
+    return `<span class="fchip">🍽 ${fl.length} do 300 m${names ? ': ' + names : ''}</span>`;
+  }
   function foodHtml(s) {
     if (s.x == null) return '';
     const fl = foodAt(s);
@@ -716,6 +724,7 @@
         : 'Krátké dobití po cestě. Pokračuj dál.';
       return `<li data-n="${i + 1}"><b>${esc(nm(t.s))}</b> <span class="mut">${Math.round(t.d)} km · ${t.s.dc} kW</span><br>
         ${where ? `<span class="mut small">${where}${t.s.op ? ' · ' + esc(t.s.op) : ''}</span><br>` : ''}
+        ${foodChip(t.s)}
         v ${hm(t.when)} · ${Math.round(t.arr)} % → ${Math.round(t.tgt)} % · ${dur(t.min)} · <b>${price}</b>
         <div class="small mut">do cíle ${toB} km vzdušně · ${left} km po trase</div>
         <div class="small">${adv}</div>

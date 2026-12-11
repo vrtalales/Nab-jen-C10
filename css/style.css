@@ -290,3 +290,5 @@ h1 { color: var(--ink); border-left-color: var(--accent); }
 .tabs button.active { color: var(--accent); }
 .pstats { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 6px 0; font-size: 14px; color: var(--ink); }
 .pstats span { background: #eef5f1; border-radius: 999px; padding: 4px 10px; }
+.fchip { display: inline-block; margin: 4px 0; padding: 3px 10px; border-radius: 999px; background: #fff4e6; color: #8a4b00; font-size: 13px; }
+.fchip.none { background: #eef2f0; color: var(--mut); }
