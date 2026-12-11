@@ -708,6 +708,15 @@
     return `https://www.google.com/maps/dir/?api=1&origin=${A.y},${A.x}&destination=${B.y},${B.x}&travelmode=driving${wp ? '&waypoints=' + encodeURIComponent(wp) : ''}`;
   };
 
+  // odkaz do Google Map: start, všechny nabíjecí zastávky v pořadí, cíl
+  function gmapsUrl(plan, L) {
+    const pt = p => `${(+p.y).toFixed(5)},${(+p.x).toFixed(5)}`;
+    const wp = plan.stops.map(t => pt(t.s));
+    const q = new URLSearchParams({ api: '1', origin: pt(L.A), destination: pt(L.B), travelmode: 'driving' });
+    if (wp.length) q.set('waypoints', wp.join('|'));
+    return 'https://www.google.com/maps/dir/?' + q.toString();
+  }
+
   function planCard(plan, kind, L) {
     const label = kind === 'fast' ? '⚡ Nejrychleji' : kind === 'mid' ? '⚖️ Zlatý střed' : '💰 Nejlevněji';
     const total = plan.tcum * 60 + plan.totalMin;
@@ -738,6 +747,7 @@
       ${plan.fail ? `<p class="no">${esc(plan.fail)}</p>` : ''}
       <ol class="tl">${stopsHtml || '<li data-n="✓">Dojedeš bez nabíjení.</li>'}</ol>
       <button class="btn o" type="button" data-cpyroute="${kind}">📋 Zkopírovat trasu pro auto</button>
+      <a class="btn o" href="${gmapsUrl(plan, L)}" target="_blank" rel="noopener">🗺 Otevřít v Google Mapách</a>
       <div class="acts">
         <button class="btn m" data-trip="${kind}">Jedu tudy</button>
         <button class="btn o" data-show="${kind}">Na mapě</button>
