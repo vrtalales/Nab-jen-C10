@@ -88,6 +88,17 @@
         <div id="vias"></div>
         <div class="acts"><button class="btn o" id="addVia" type="button">+ Přidat zastávku</button></div>
       </div>
+      <div class="calibbox">
+        <h3>Kolik jsi dnes spotřeboval?</h3>
+        <p class="mut small">Zadej kWh, které ukazuje auto (včetně topení), a km po okresech a po dálnici. Aplikace z toho spočítá spotřebu pro zbytek cesty. Platí 3 dny.</p>
+        <div class="grid">
+          <label>Spotřeba kWh <input id="cKwh" type="number" min="0" step="0.1" placeholder="např. 20"></label>
+          <label>km po okresech <input id="cR" type="number" min="0" placeholder="např. 90"></label>
+          <label>km po dálnici <input id="cM" type="number" min="0" placeholder="např. 30"></label>
+        </div>
+        <div class="acts"><button class="btn m" id="cSave" type="button">Spočítat a použít</button><button class="btn o" id="cClear" type="button">Zrušit</button></div>
+        <p class="mut small" id="cInfo"></p>
+      </div>
       <div class="memsoc">
         <p class="mut small" id="socMem"></p>
         <div class="acts"><button class="btn o" id="saveSoc" type="button">Zapamatovat tuto hodnotu baterie</button></div>

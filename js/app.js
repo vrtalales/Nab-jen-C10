@@ -42,6 +42,7 @@
     },
     soc: store.get('soc', CFG.defaults.soc),
     vias: store.get('vias', []),
+    calib: store.get('calib', null),
     compat: 'yes', power: 'all', shown: 40,
     sel: null, pickMode: null, map: null, cluster: null, routeLayer: null, meLayer: null,
     lastPlan: null, routeCache: {}, gps: null,
@@ -373,6 +374,38 @@
     return segs;
   }
 
+  // ---------- dnešní spotřeba (kalibrace) ----------
+  const CALIB_DAYS = 3;
+  function activeBase() {
+    const c = S.calib;
+    if (!c || !(c.base > 0)) return 0;
+    return (Date.now() - c.at) < CALIB_DAYS * 864e5 ? c.base : 0;
+  }
+
+  function renderCalib() {
+    const c = S.calib, el = $('cInfo');
+    if (!c) { el.textContent = 'Zatím nezadáno. Výchozí hodnota je zima 20 nebo léto 16 kWh/100 km.'; return; }
+    const d = new Date(c.at).toLocaleDateString('cs-CZ');
+    if (activeBase()) el.innerHTML = `Používám <b>${fmt(c.base, 1)} kWh/100 km</b> (dálnice ${fmt(c.base * CFG.consumption.motorwayFactor, 1)}) podle jízdy z ${d}.`;
+    else el.innerHTML = `Jízda z ${d} je starší než ${CALIB_DAYS} dny, používá se výchozí hodnota.`;
+  }
+
+  function saveCalib() {
+    const kwh = +$('cKwh').value, r = +$('cR').value || 0, m = +$('cM').value || 0;
+    const base = CORE.calibrateBase(kwh, r, m);
+    if (!base) { toast('Zadej spotřebu a aspoň jeden úsek s km'); return; }
+    S.calib = { kwh, r, m, base, at: Date.now() };
+    store.set('calib', S.calib);
+    renderCalib(); updateCons();
+    toast(`Spotřeba ${fmt(base, 1)} kWh/100 km`);
+  }
+
+  function clearCalib() {
+    S.calib = null; store.del('calib');
+    $('cKwh').value = ''; $('cR').value = ''; $('cM').value = '';
+    renderCalib(); updateCons();
+  }
+
   // ---------- zastávky po cestě ----------
   function renderVias() {
     const box = $('vias');
@@ -417,9 +450,10 @@
     $('socv').textContent = soc + ' %';
     const d = $('pd').value ? new Date($('pd').value + 'T12:00') : new Date();
     const w = CORE.isWinter(d);
-    const c = w ? CFG.consumption.winter : CFG.consumption.summer;
+    const cal = activeBase();
+    const c = cal ? +cal.toFixed(1) : (w ? CFG.consumption.winter : CFG.consumption.summer);
     const rng = Math.max(0, Math.round((soc - (+$('pres').value)) / 100 * CFG.car.batteryKwh / (c / 100)));
-    $('cons').innerHTML = `Spotřeba <b>${c} kWh/100 km</b> <span class="mut">(${w ? 'zima, listopad–únor' : 'léto'}${$('pmw').checked ? `; dálnice ${fmt(c * CFG.consumption.motorwayFactor, 1)}` : ''})</span> · dojezd s rezervou <b>${rng} km</b>`;
+    $('cons').innerHTML = `Spotřeba <b>${c} kWh/100 km</b> <span class="mut">(${cal ? 'podle tvé jízdy' : (w ? 'zima, listopad–únor' : 'léto')}${$('pmw').checked ? `; dálnice ${fmt(c * CFG.consumption.motorwayFactor, 1)}` : ''})</span> · dojezd s rezervou <b>${rng} km</b>`;
     S.soc = soc; store.set('soc', soc);
   }
 
@@ -453,7 +487,7 @@
       const totalKm = userKm || (route ? 0 : Math.round(straight * CFG.route.fallbackRoadFactor));
       const depart = new Date(`${$('pd').value || todayStr()}T${$('pt').value || '08:00'}`);
       const cmp = CORE.comparePlans({
-        segments, totalKm, startSoc: +$('soc').value, chargeTo: +$('pto').value, reserve: +$('pres').value,
+        segments, totalKm, startSoc: +$('soc').value, chargeTo: +$('pto').value, reserve: +$('pres').value, baseOverride: activeBase(),
         minArr: S.set.minArr, stations: S.stations, depart, winter: CORE.isWinter(depart), silver: S.silver,
         enabled: S.apps, motorwayOn: $('pmw').checked,
       });
@@ -793,6 +827,9 @@
     if (mem && mem.soc) { S.soc = mem.soc; $('soc').value = mem.soc; store.set('soc', mem.soc); }
     renderSocMem();
     $('saveSoc').onclick = saveSocMem;
+    $('cSave').onclick = saveCalib;
+    $('cClear').onclick = clearCalib;
+    renderCalib();
     $('pd').value = todayStr();
     $('pt').value = '08:00';
     $('pto').value = String(S.set.chargeTo);

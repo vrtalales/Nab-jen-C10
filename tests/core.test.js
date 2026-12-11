@@ -140,3 +140,10 @@ test('GPX: body mají jméno a souřadnice, text je escapovaný', () => {
   assert.match(g, /<wpt lat="48.970000" lon="14.470000"><name>Penny &lt;A&gt;<\/name>/);
   assert.match(g, /<metadata><name>Test &amp; cesta<\/name>/);
 });
+
+test('kalibrace spotřeby z dnešní jízdy: 20 kWh, 90 km okresy + 30 km dálnice ≈ 15,5 kWh/100 km', () => {
+  const b = CORE.calibrateBase(20, 90, 30);
+  assert.ok(Math.abs(b - 15.504) < 0.01, 'vyšlo ' + b);
+  assert.equal(CORE.calibrateBase(0, 90, 30), null);
+  assert.equal(CORE.calibrateBase(20, 0, 0), null);
+});

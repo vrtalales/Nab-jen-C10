@@ -128,6 +128,14 @@
     return Math.max(0, toPct - fromPct) / 100 * CFG.car.batteryKwh;
   }
 
+  /* Z naměřené spotřeby na jízdě spočítá základní spotřebu (kWh/100 km) pro 'po okresech'.
+   * Dálniční km se počítají koeficientem motorwayFactor. */
+  function calibrateBase(kwh, kmRural, kmMw) {
+    const eff = (+kmRural || 0) + (+kmMw || 0) * CFG.consumption.motorwayFactor;
+    if (!(kwh > 0) || !(eff > 0)) return null;
+    return kwh * 100 / eff;
+  }
+
   function isWinter(date) {
     return CFG.consumption.winterMonths.includes(date.getMonth());
   }
@@ -155,7 +163,8 @@
    */
   function planRoute(o) {
     const cap = CFG.car.batteryKwh, C = CFG.consumption, RT = CFG.route;
-    const base = (o.winter ? C.winter : C.summer) / 100;
+    // baseOverride (kWh/100 km) má přednost, pokud uživatel změřil spotřebu na dnešní jízdě
+    const base = (o.baseOverride > 0 ? o.baseOverride : (o.winter ? C.winter : C.summer)) / 100;
     const raw = o.segments.reduce((a, g) => a + g.d, 0) || 1;
     const scale = o.totalKm > 0 ? o.totalKm / raw : 1;
     const segs = [];
@@ -316,7 +325,7 @@
 
   const API = {
     buildGpx, km, netOf, keyOf, verdictOf, stationFromRow, buildFromRows, mergeKnown,
-    offersFor, bestPrice, chargeMinutes, kwhFor, isWinter, isNight,
+    offersFor, bestPrice, chargeMinutes, kwhFor, isWinter, isNight, calibrateBase,
     planRoute, comparePlans, findTown, parseMpo,
   };
   root.CORE = API;
