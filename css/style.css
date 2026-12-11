@@ -148,3 +148,6 @@ td.n, th.n { text-align: right; white-space: nowrap; }
 .sugg[hidden] { display: none; }
 .sug { text-align: left; min-height: 44px; padding: 8px 10px; background: transparent; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 30%, transparent); color: var(--ink); font-size: 15px; cursor: pointer; overflow-wrap: anywhere; }
 .sug:last-child { border-bottom: 0; }
+
+.lunchlist { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 8px; }
+.lunchlist li { background: var(--card); border-radius: 8px; padding: 8px 10px; }

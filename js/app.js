@@ -576,6 +576,38 @@
     </div>`;
   }
 
+  // Tipy na oběd: stanice u trasy v čase kolem 12:00 (přibližně – čas nabíjení na trase se nezapočítává)
+  function lunchTips(L) {
+    const plan = L.cmp.cheap;
+    const lunch = new Date(L.depart); lunch.setHours(12, 0, 0, 0);
+    if (lunch < L.depart) lunch.setDate(lunch.getDate() + 1);
+    const hoursIn = (lunch - L.depart) / 3600000;
+    const segs = plan.segs || [];
+    // čas na úseku = jízda + nabíjení na zastávkách, které jsou před ním
+    const timeAt = g => g.t0 + plan.stops.filter(t => t.d <= g.c0).reduce((acc, t) => acc + t.min / 60, 0);
+    const totalH = plan.tcum + plan.totalMin / 60;
+    if (!segs.length || hoursIn > totalH) return '<p class="mut small">Oběd v tuhle dobu nevychází na trase.</p>';
+    const seg = segs.find(g => timeAt(g) + g.h >= hoursIn) || segs[segs.length - 1];
+    const at = seg.a;
+    const cands = S.stations
+      .filter(s => s.x != null && ((s.dc > 0 && ['ok', 'lik', 'my'].includes(s.v)) || (s.ac > 0 && !s.dc)))
+      .map(s => ({ s, d: CORE.km(at, s) }))
+      .filter(o => o.d <= 15)
+      .sort((x, y) => x.d - y.d)
+      .slice(0, 3);
+    const hm2 = d => d.toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
+    if (!cands.length) return '<p class="warn">Na trase kolem oběda nemám kompatibilní stanici do 15 km. Zkus jiný čas odjezdu.</p>';
+    const items = cands.map(o => {
+      const bp = CORE.bestPrice(o.s, ctxFor(o.s));
+      const price = bp ? `${fmt(bp[1], 1)} Kč/kWh · ${esc(bp[0])}` : 'cena neznámá';
+      return `<li><b>${esc(nm(o.s))}</b> <span class="mut">${esc(o.s.city || '')} · ${o.s.dc ? o.s.dc + ' kW DC' : o.s.ac + ' kW AC'} · ${Math.round(o.d)} km od trasy</span><br>
+        <span class="small">${price}</span></li>`;
+    }).join('');
+    return `<div class="cmp"><b>Oběd kolem ${hm2(lunch)}:</b> nabíjej, zatímco jíš nebo máš schůzku. Vyber si:
+      <ul class="lunchlist">${items}</ul>
+      <p class="mut small">AC stojany potřebují vlastní kabel Typ 2. Aplikace nezná restaurace ani otevírací dobu okolí, před odjezdem to zkontroluj na mapě.</p></div>`;
+  }
+
   function renderCompare() {
     const L = S.lastCmp, c = L.cmp;
     const t = c.timeSavedMin, e = c.extraCost;
@@ -587,6 +619,7 @@
       <p class="mut" style="margin:4px 2px">Z <b>${esc(L.A.label || L.A.n)}</b> do <b>${esc(L.B.label || L.B.n)}</b> · odjezd ${hm(L.depart)} · start ${Math.round(+$('soc').value)} %</p>
       <div class="cmp"><b>Nejrychleji:</b> ${timeTxt}, ${costTxt}. ${advice}</div>
       <div class="pair">${planCard(c.cheap, 'cheap', L)}${planCard(c.mid, 'mid', L)}${planCard(c.fast, 'fast', L)}</div>
+      ${$('plunch') && $('plunch').checked ? lunchTips(L) : ''}
       <p class="mut small">Čas = jízda + nabíjení + objížďky. Ceny a časy jsou odhad.</p>`;
   }
 
@@ -874,6 +907,7 @@
     renderSocMem();
     $('saveSoc').onclick = saveSocMem;
     $('cSave').onclick = saveCalib;
+    $('plunch').onchange = () => { if (S.lastCmp) $('plres').innerHTML = renderCompare(); };
     attachSuggest('pA');
     attachSuggest('pB');
     $('cClear').onclick = clearCalib;
