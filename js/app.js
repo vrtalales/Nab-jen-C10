@@ -597,16 +597,23 @@
 
   // Tipy na oběd: u trasy v čase kolem 12:00 hledám DC stanice od 50 kW a zjistím, jestli jsou u restaurace
   const FOOD_RADIUS_M = 300;
+  // Čas jídla zadaný v plánovači (výchozí 12:00), vždy po odjezdu
+  function mealTime(L) {
+    const [hh, mm] = ($('plunchT').value || '12:00').split(':').map(Number);
+    const t = new Date(L.depart); t.setHours(hh || 0, mm || 0, 0, 0);
+    if (t < L.depart) t.setDate(t.getDate() + 1);
+    return t;
+  }
+
   function lunchPoint(L) {
     const plan = L.cmp.cheap;
-    const lunch = new Date(L.depart); lunch.setHours(12, 0, 0, 0);
-    if (lunch < L.depart) lunch.setDate(lunch.getDate() + 1);
+    const lunch = mealTime(L);
     const hoursIn = (lunch - L.depart) / 3600000;
     const segs = plan.segs || [];
     // čas na úseku = jízda + nabíjení na zastávkách, které jsou před ním
     const timeAt = g => g.t0 + plan.stops.filter(t => t.d <= g.c0).reduce((acc, t) => acc + t.min / 60, 0);
     const totalH = plan.tcum + plan.totalMin / 60;
-    if (!segs.length || hoursIn > totalH) return { msg: 'Oběd v tuhle dobu nevychází na trase.' };
+    if (!segs.length || hoursIn > totalH) return { msg: 'V tuhle dobu nejsi na trase (trasa končí dřív).' };
     const seg = segs.find(g => timeAt(g) + g.h >= hoursIn) || segs[segs.length - 1];
     return { lunch, at: seg.a };
   }
@@ -640,40 +647,52 @@
     return out.sort((x, y) => x.m - y.m);
   }
 
-  // Doplní seznam tipů do bloku #lunchBox (načítá se, protože restaurace jdou z internetu)
+  // Stanice s DC od 50 kW do maxKm od bodu; u jídla nahoře
+  function pickStations(at, maxKm, n) {
+    return S.stations
+      .filter(s => s.x != null && s.dc >= 50 && s.v !== 'bad' && s.v !== 'myno')
+      .map(s => ({ s, d: CORE.km(at, s) }))
+      .filter(o => o.d <= maxKm)
+      .sort((x, y) => x.d - y.d)
+      .slice(0, 15)
+      .map(o => {
+        const near = foodAt(o.s);
+        const dm = near ? (near.length ? near[0].m : 1e9) : Infinity;
+        return { ...o, dm, bp: CORE.bestPrice(o.s, ctxFor(o.s)) };
+      })
+      .sort((x, y) => ((x.dm <= FOOD_RADIUS_M ? 0 : 1) - (y.dm <= FOOD_RADIUS_M ? 0 : 1)) || x.d - y.d)
+      .slice(0, n);
+  }
+
+  function stationItems(rows) {
+    return rows.map(o => {
+      const food = o.dm <= FOOD_RADIUS_M ? `<b>🍽 restaurace ${Math.round(o.dm)} m</b>`
+        : (o.dm < Infinity ? `bez restaurace do ${FOOD_RADIUS_M} m` : 'restaurace neznámé');
+      const price = o.bp ? `${fmt(o.bp[1], 1)} Kč/kWh · ${esc(o.bp[0])}` : 'cena neznámá';
+      return `<li><b>${esc(nm(o.s))}</b> <span class="mut">${esc(o.s.city || '')} · ${o.s.dc} kW DC · ${Math.round(o.d)} km ${o.d < 1 ? '' : 'od trasy/cíle'}</span><br>
+        <span class="small">${food} · ${price}${o.s.v === 'no' ? ' · <span class="warn">spíš ne, ověř štítek</span>' : ''}</span></li>`;
+    }).join('');
+  }
+
+  // Doplní nabídku do bloku #lunchBox: stanice na cestě v zadaný čas a stanice u cíle
   async function fillLunch(L) {
     const box = $('lunchBox');
     if (!box) return;
     const pt = lunchPoint(L);
-    if (pt.msg) { box.innerHTML = `<p class="mut small">${esc(pt.msg)}</p>`; return; }
-    const cands = S.stations
-      .filter(s => s.x != null && s.dc >= 50 && s.v !== 'bad' && s.v !== 'myno')
-      .map(s => ({ s, d: CORE.km(pt.at, s) }))
-      .filter(o => o.d <= 30)
-      .sort((x, y) => x.d - y.d)
-      .slice(0, 12);
-    if (!cands.length) { box.innerHTML = '<p class="warn">Na trase kolem oběda nemám DC stanici od 50 kW do 30 km. Zkus jiný čas odjezdu.</p>'; return; }
-    const note = S.foodIdx ? '' : 'Seznam restaurací ještě není nahraný (spusť scripts/food_to_json.py).';
-    const rows = cands.map(o => {
-      const near = foodAt(o.s);
-      const dm = near ? (near.length ? near[0].m : 1e9) : Infinity;
-      const bp = CORE.bestPrice(o.s, ctxFor(o.s));
-      return { ...o, dm, bp };
-    });
-    // u jídla nahoře, pak podle vzdálenosti od trasy
-    rows.sort((x, y) => ((x.dm <= FOOD_RADIUS_M ? 0 : 1) - (y.dm <= FOOD_RADIUS_M ? 0 : 1)) || x.d - y.d);
     const hm2 = d => d.toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
-    const items = rows.slice(0, 3).map(o => {
-      const price = o.bp ? `${fmt(o.bp[1], 1)} Kč/kWh · ${esc(o.bp[0])}` : 'cena neznámá';
-      const food = o.dm <= FOOD_RADIUS_M ? `<b>🍽 restaurace ${Math.round(o.dm)} m</b>`
-        : (o.dm < Infinity ? `bez restaurace do ${FOOD_RADIUS_M} m` : 'restaurace neznámé');
-      return `<li><b>${esc(nm(o.s))}</b> <span class="mut">${esc(o.s.city || '')} · ${o.s.dc} kW DC · ${Math.round(o.d)} km od trasy</span><br>
-        <span class="small">${food} · ${price}${o.s.v === 'no' ? ' · <span class="warn">spíš ne, ověř štítek</span>' : ''}</span></li>`;
-    }).join('');
-    box.innerHTML = `<div class="cmp"><b>Oběd kolem ${hm2(pt.lunch)}:</b> nabíjej, zatímco jíš nebo máš schůzku. Vyber si:
-      <ul class="lunchlist">${items}</ul>
-      ${note ? `<p class="warn small">${esc(note)}</p>` : ''}
-      <p class="mut small">Pomalé nabíjení = DC od 50 kW. Restaurace se berou z OpenStreetMap; otevírací dobu zkontroluj na mapě.</p></div>`;
+    let html = '';
+    if (pt.msg) html += `<p class="mut small">${esc(pt.msg)}</p>`;
+    else {
+      const rows = pickStations(pt.at, 30, 3);
+      html += rows.length
+        ? `<b>Na cestě kolem ${hm2(pt.lunch)}:</b><ul class="lunchlist">${stationItems(rows)}</ul>`
+        : '<p class="warn">Na trase kolem tohoto času nemám DC stanici od 50 kW do 30 km.</p>';
+    }
+    const dest = pickStations(L.B, 5, 2);
+    if (dest.length) html += `<b>U cíle (do 5 km):</b><ul class="lunchlist">${stationItems(dest)}</ul>`;
+    const note = S.foodIdx ? '' : 'Seznam restaurací ještě není nahraný (spusť scripts/food_to_json.py).';
+    box.innerHTML = `<div class="cmp">${html}${note ? `<p class="warn small">${esc(note)}</p>` : ''}
+      <p class="mut small">Pomalé nabíjení = DC od 50 kW. Restaurace z OpenStreetMap, otevírací dobu ověř na mapě.</p></div>`;
   }
 
   function renderCompare() {
@@ -976,6 +995,7 @@
     $('saveSoc').onclick = saveSocMem;
     $('cSave').onclick = saveCalib;
     $('plunch').onchange = () => { if (S.lastCmp) { $('plres').innerHTML = renderCompare(); if ($('plunch').checked) fillLunch(S.lastCmp); } };
+    $('plunchT').onchange = () => { if (S.lastCmp && $('plunch').checked) fillLunch(S.lastCmp); };
     attachSuggest('pA');
     attachSuggest('pB');
     $('cClear').onclick = clearCalib;
