@@ -463,10 +463,20 @@
   function renderVias() {
     const box = $('vias');
     box.innerHTML = S.vias.map((v, i) => `
-      <div class="via-row"><input list="towns" data-vi="${i}" value="${esc(v)}" placeholder="Obec, např. Havlíčkův Brod" autocomplete="off">
-      <button class="del" type="button" data-vdel="${i}" aria-label="Odebrat zastávku">✕</button></div>`).join('');
+      <div class="via-row">
+        <button class="mv" type="button" data-vup="${i}" aria-label="Posunout výš" ${i === 0 ? 'disabled' : ''}>▲</button>
+        <button class="mv" type="button" data-vdn="${i}" aria-label="Posunout níž" ${i === S.vias.length - 1 ? 'disabled' : ''}>▼</button>
+        <input list="towns" data-vi="${i}" value="${esc(v)}" placeholder="Obec, např. Havlíčkův Brod" autocomplete="off">
+        <button class="del" type="button" data-vdel="${i}" aria-label="Odebrat zastávku">✕</button></div>`).join('');
     box.querySelectorAll('[data-vi]').forEach(inp => inp.addEventListener('change', () => { S.vias[+inp.dataset.vi] = inp.value.trim(); store.set('vias', S.vias); }));
-    box.querySelectorAll('[data-vdel]').forEach(btn => btn.onclick = () => { S.vias.splice(+btn.dataset.vdel, 1); store.set('vias', S.vias); renderVias(); });
+    box.querySelectorAll('[data-vdel]').forEach(btn => btn.onclick = () => { syncVias(); S.vias.splice(+btn.dataset.vdel, 1); store.set('vias', S.vias); renderVias(); });
+    const move = (i, d) => { syncVias(); const j = i + d; if (j < 0 || j >= S.vias.length) return; [S.vias[i], S.vias[j]] = [S.vias[j], S.vias[i]]; store.set('vias', S.vias); renderVias(); };
+    box.querySelectorAll('[data-vup]').forEach(btn => btn.onclick = () => move(+btn.dataset.vup, -1));
+    box.querySelectorAll('[data-vdn]').forEach(btn => btn.onclick = () => move(+btn.dataset.vdn, 1));
+  }
+  // přečte, co je napsané v polích, než se pořadí přeskládá
+  function syncVias() {
+    document.querySelectorAll('#vias [data-vi]').forEach(inp => { S.vias[+inp.dataset.vi] = inp.value.trim(); });
   }
 
   function addVia() {

@@ -68,6 +68,12 @@
             <button id="pickB" aria-label="Vybrat cíl na mapě" title="Ťukni pak do mapy">🏁</button>
           </span>
         </label>
+      <div class="viabox" style="grid-column: 1 / -1">
+        <h3>Zastávky po cestě (nepovinné)</h3>
+        <p class="mut small">Trasa projede těmito místy v pořadí. Nabíjecí stanice si plánovač vybere sám.</p>
+        <div id="vias"></div>
+        <div class="acts"><button class="btn o" id="addVia" type="button">+ Přidat zastávku</button></div>
+      </div>
         <label>Baterie na startu <b id="socv"></b>
           <input id="soc" type="range" min="5" max="100" step="1" value="80">
         </label>
@@ -82,12 +88,6 @@
         <label>Délka trasy km (nepovinné)
           <input id="pkm" type="number" min="1" placeholder="z mapy">
         </label>
-      </div>
-      <div class="viabox">
-        <h3>Zastávky po cestě (nepovinné)</h3>
-        <p class="mut small">Trasa projede těmito místy v pořadí. Nabíjecí stanice si plánovač vybere sám.</p>
-        <div id="vias"></div>
-        <div class="acts"><button class="btn o" id="addVia" type="button">+ Přidat zastávku</button></div>
       </div>
       <div class="calibbox">
         <h3>Kolik jsi dnes spotřeboval?</h3>
