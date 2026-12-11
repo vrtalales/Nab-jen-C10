@@ -541,17 +541,28 @@
   };
 
   function planCard(plan, kind, L) {
-    const isFast = kind === 'fast';
+    const label = kind === 'fast' ? '⚡ Nejrychleji' : kind === 'mid' ? '⚖️ Zlatý střed' : '💰 Nejlevněji';
     const total = plan.tcum * 60 + plan.totalMin;
     const arrive = new Date(L.depart.getTime() + total * 60000);
     const stopsHtml = plan.stops.map((t, i) => {
       const price = t.price == null ? '?' : fmt(Math.round(t.price * t.kwh)) + ' Kč';
+      // co je to za stanice a jak daleko je od cíle
+      const toB = Math.round(CORE.km(t.s, L.B));
+      const left = Math.round(plan.km - t.d);
+      const where = [t.s.addr, t.s.city].filter(Boolean).map(esc).join(', ');
+      const adv = toB <= 5 ? 'Stanice je u cíle. Nabij tady naplno a vyřiď si, co potřebuješ.'
+        : left <= 40 ? 'Poslední nabíjení před cílem. Nabij víc (do 80–90 %) a využij čas na schůzku nebo nákup.'
+        : t.min >= 25 ? `Nabíjení trvá ${dur(t.min)}. Dobrá chvíle na kávu, jídlo nebo krátké vyřízení.`
+        : 'Krátké dobití po cestě. Pokračuj dál.';
       return `<li data-n="${i + 1}"><b>${esc(nm(t.s))}</b> <span class="mut">${Math.round(t.d)} km · ${t.s.dc} kW</span><br>
+        ${where ? `<span class="mut small">${where}${t.s.op ? ' · ' + esc(t.s.op) : ''}</span><br>` : ''}
         v ${hm(t.when)} · ${Math.round(t.arr)} % → ${Math.round(t.tgt)} % · ${dur(t.min)} · <b>${price}</b>
+        <div class="small mut">do cíle ${toB} km vzdušně · ${left} km po trase</div>
+        <div class="small">${adv}</div>
         <button class="del" data-stop="${t.s.id}" style="min-height:32px">detail</button></li>`;
     }).join('');
     return `<div class="card">
-      <p class="kind">${isFast ? '⚡ Nejrychleji' : '💰 Nejlevněji'}</p>
+      <p class="kind">${label}</p>
       <p class="bigline"><b>${fmt(Math.round(plan.totalCost))} Kč</b> za nabíjení · <b>${dur(total)}</b> celkem</p>
       <p class="mut small">${plan.stops.length} ${plan.stops.length === 1 ? 'zastávka' : plan.stops.length < 5 && plan.stops.length ? 'zastávky' : 'zastávek'} · dojedeš cca ${hm(arrive)} s ${Math.round(plan.finish)} %${plan.unknownPrice ? ' · některá cena neznámá' : ''}</p>
       ${plan.fail ? `<p class="no">${esc(plan.fail)}</p>` : ''}
@@ -575,7 +586,7 @@
     return `${L.warn ? `<p class="warn">${esc(L.warn)}</p>` : ''}
       <p class="mut" style="margin:4px 2px">Z <b>${esc(L.A.label || L.A.n)}</b> do <b>${esc(L.B.label || L.B.n)}</b> · odjezd ${hm(L.depart)} · start ${Math.round(+$('soc').value)} %</p>
       <div class="cmp"><b>Nejrychleji:</b> ${timeTxt}, ${costTxt}. ${advice}</div>
-      <div class="pair">${planCard(c.cheap, 'cheap', L)}${planCard(c.fast, 'fast', L)}</div>
+      <div class="pair">${planCard(c.cheap, 'cheap', L)}${planCard(c.mid, 'mid', L)}${planCard(c.fast, 'fast', L)}</div>
       <p class="mut small">Čas = jízda + nabíjení + objížďky. Ceny a časy jsou odhad.</p>`;
   }
 

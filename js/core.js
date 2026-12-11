@@ -208,7 +208,7 @@
     let pos = 0, soc = o.startSoc, carry = 0, chargeMin = 0;
     const stops = [];
     let fail = null;
-    const mode = o.mode === 'fast' ? 'fast' : 'cheap';
+    const mode = o.mode === 'fast' || o.mode === 'mid' ? o.mode : 'cheap';
     const ctxAt = (date) => ({ ac: false, night: isNight(date), silver: o.silver, enabled: o.enabled });
     // Výpočet jedné zastávky: kolik % přijedeš, kam nabiješ a jak dlouho to trvá
     const calc = c => {
@@ -241,7 +241,11 @@
         const bp = bestPrice(c.s, ctxAt(when));
         const price = bp ? bp[1] : null;
         // nejlevněji: nejnižší cena; nejrychleji: nejkratší nabíjení + objížďka
-        const key = mode === 'fast' ? k.min + k.detMin : (price == null ? 99 : price);
+        const pr = price == null ? 99 : price;
+        // nejlevněji: cena; nejrychleji: čas; zlatý střed: cena + čas (minuta čekání má cenu balancePerMin)
+        const key = mode === 'fast' ? k.min + k.detMin
+          : mode === 'mid' ? pr + (k.min + k.detMin) * RT.balancePerMin
+          : pr;
         const tie = pick && key === pickKey && c.d > pick.d;
         if (!pick || key < pickKey || tie) {
           pick = c; pickKey = key;
@@ -268,9 +272,10 @@
   function comparePlans(o) {
     const cheap = planRoute({ ...o, mode: 'cheap' });
     const fast = planRoute({ ...o, mode: 'fast' });
+    const mid = planRoute({ ...o, mode: 'mid' });
     const total = p => p.tcum * 60 + p.totalMin;
     return {
-      cheap, fast,
+      cheap, mid, fast,
       timeSavedMin: Math.round(total(cheap) - total(fast)),   // kladné = rychlejší je rychlejší
       extraCost: Math.round(fast.totalCost - cheap.totalCost), // kladné = rychlejší je dražší
     };

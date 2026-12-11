@@ -53,7 +53,8 @@
       ],
       nominatimUrl: 'https://nominatim.openstreetmap.org/search',
       avgSpeedKmh: 90,         // záložní odhad času, když trasa z OSRM nepřijde
-      fallbackRoadFactor: 1.25 // záložní odhad délky, když trasa z OSRM nepřijde
+      fallbackRoadFactor: 1.25, // záložní odhad délky, když trasa z OSRM nepřijde
+      balancePerMin: 0.15,      // zlatý střed: 1 minuta čekání = 0,15 Kč/kWh navíc
     },
 
     // Aplikace a jejich ceny. Pořadí = pořadí v aplikaci.
