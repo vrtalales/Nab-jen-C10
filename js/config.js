@@ -162,8 +162,6 @@
         when: s => s.kw <= 30 },
       { v: 'no',  why: 'Starší 50kW stojany ČEZ jsou typicky ABB Terra 53/54 na 500 V – nenabije. Výjimka jen verze „HV“.',
         when: s => s.net === 'cez' && s.kw <= 50 },
-      { v: 'lik', why: 'Tvoje zkušenost: PRE 50 kW u OMV nabíjelo.',
-        when: s => s.net === 'pre' && s.kw > 30 && s.kw <= 50 },
       { v: 'lik', why: 'PRE staví rychlé stojany hlavně od Alpitronicu (do 1000 V).',
         when: s => s.net === 'pre' && s.kw > 50 && s.kw < 150 },
       { v: 'no',  why: '50kW stojany jsou často ABB Terra 53/54 na 500 V. Nabije jen verze „HV“ nebo Alpitronic – ověř štítek.',
