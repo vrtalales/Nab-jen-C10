@@ -964,6 +964,10 @@
     $('pA').addEventListener('change', () => { S.pt.A = null; });
     $('pB').addEventListener('change', () => { S.pt.B = null; });
     $('pickA').onclick = () => { S.pickMode = S.pickMode === 'A' ? null : 'A'; syncPickButtons(); if (S.pickMode) { toast('Ťukni do mapy na místo startu'); showView('map'); } };
+    $('gpsA').onclick = async () => {
+      try { const g = await locate(); setPoint('A', g); toast('Start nastaven na tvou polohu'); }
+      catch (e) { toast('Poloha není dostupná. Povol ji v nastavení prohlížeče.'); }
+    };
     $('pickB').onclick = () => { S.pickMode = S.pickMode === 'B' ? null : 'B'; syncPickButtons(); if (S.pickMode) { toast('Ťukni do mapy na cíl'); showView('map'); } };
     $('pgo').onclick = doPlan;
     $('pclr').onclick = () => {
